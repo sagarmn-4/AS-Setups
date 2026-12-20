@@ -673,7 +673,7 @@ f_drawTradeEnd() =>
     _hits = ""
     _slHit = array.get(legStop, 0) or array.get(legStop, 1) or array.get(legStop, 2)
     if asMode
-        _hits := _slHit ? "SL hit ✖" : "Exit: " + nz(lastLegReason, "-") + (tradeProfit >= 0 ? " ✔" : " ✖")
+        _hits := _slHit ? "SL hit ✖" : "Exit: " + (na(lastLegReason) ? "-" : lastLegReason) + (tradeProfit >= 0 ? " ✔" : " ✖")
     else
         for k = 0 to 2
             if array.get(legHit, k)
@@ -716,7 +716,7 @@ f_drawTradeEnd() =>
             label.set_text(tagSL, _pre + "SL " + str.tostring(tradeSL, format.mintick) + (slAtEntry ? " (entry)" : "") + "  hit ✖")
         // AS exits: a non-stop exit (Heikin Ashi flip, time stop ...) is written on the entry tag
         if asMode and styleA and not _slHit and not na(tagEntry)
-            label.set_text(tagEntry, _pre + "Entry " + str.tostring(tradeEntryPrice, format.mintick) + "  exit: " + nz(lastLegReason, "-") + (tradeProfit >= 0 ? " ✔" : " ✖"))
+            label.set_text(tagEntry, _pre + "Entry " + str.tostring(tradeEntryPrice, format.mintick) + "  exit: " + (na(lastLegReason) ? "-" : lastLegReason) + (tradeProfit >= 0 ? " ✔" : " ✖"))
         if styleB
             label.new(
                  x = bar_index + 6,
@@ -732,7 +732,7 @@ f_drawTradeEnd() =>
                  textalign = text.align_left
             )
     if styleC
-        _best = asMode ? (_slHit ? "SL" : nz(lastLegReason, "-")) : (array.get(legHit, 2) ? "T3" : array.get(legHit, 1) ? "T2" : array.get(legHit, 0) ? "T1" : "-")
+        _best = asMode ? (_slHit ? "SL" : (na(lastLegReason) ? "-" : lastLegReason)) : (array.get(legHit, 2) ? "T3" : array.get(legHit, 1) ? "T2" : array.get(legHit, 0) ? "T1" : "-")
         array.push(
              logRows,
              "#" + str.tostring(currentTradeNumber) + "  " + (_isShort ? "SHORT" : "LONG") + "  " +
