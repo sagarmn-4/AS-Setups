@@ -1368,6 +1368,7 @@ var table logTable = table.new(
      border_width = 1
 )
 if barstate.islast
+    label.new(bar_index, high, "DBG lines=" + str.tostring(array.size(lvLines)) + " tags=" + str.tostring(array.size(lvTags)) + " keep=" + str.tostring(levelKeepTrades) + " tn=" + str.tostring(currentTradeNumber) + " tdir=" + str.tostring(tradeDir), color = color.yellow, textcolor = color.black)
     if styleC and showExitLabels
         table.cell(logTable, 0, 0, "Trade log", bgcolor = labelBg, text_size = tableTextSize)
         for i = 0 to 4
