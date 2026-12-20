@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Strategy 1: Bollinger Band MMS/MSS</title>
+<meta name="claude:search" content="A plan for the first AS Setups TradingView strategy, the Bollinger Band MMS/MSS setup. It shows a sample 15 minute chart with Bollinger Bands, Heikin Ashi candles, a long and a short trade with entry, stop and exit marks, and a summary table styled like the SN 5 EMA strategy. Below it are the entry and exit rules and the default choices.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;500&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#1a0f1f;--ink:#f4eef6;--mute:#b9a9c6;--rose:#ff8fa3;--dusk:#8f7aa8;--line:#3a2a42}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:auto;padding:28px 18px 60px}
+h1{font:300 clamp(32px,5vw,52px)/1.05 "Inter Tight",sans-serif;margin:0 0 10px}
+h2{font:500 24px/1.2 "Inter Tight",sans-serif;margin:40px 0 12px}
+p{max-width:70ch;margin:0 0 12px;color:var(--mute)}
+.note{font-size:13px;color:var(--dusk)}
+.chart{position:relative;background:#120a16;border:1px solid var(--line);border-radius:10px;margin:18px 0 8px}
+svg{display:block;width:100%;height:clamp(380px,55vh,560px)}
+.tbl{position:absolute;top:10px;left:10px;background:#0d0710e6;border:1px solid var(--line);border-radius:6px;font-size:13px;border-collapse:collapse}
+.tbl td{padding:3px 10px;border-bottom:1px solid #2a1d31}.tbl td:last-child{text-align:right;font-weight:600}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px}
+.card{border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.card h3{margin:0 0 8px;font:600 17px/1.3 Inter,sans-serif}
+ol,ul{margin:0;padding-left:20px}li{margin:4px 0}
+.must{color:var(--rose);font-weight:600}
+.tag{display:inline-block;font-size:13px;border:1px solid var(--dusk);color:var(--dusk);border-radius:20px;padding:0 8px;margin-left:4px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px}
+.steps div{background:#241629;border-radius:8px;padding:12px 14px}.steps b{display:block;color:var(--rose)}
+@media(max-width:600px){.tbl{position:static;margin:8px;width:calc(100% - 16px)}}
+</style></head><body><main>
+<h1>Strategy 1: Bollinger Band MMS/MSS</h1>
+<p>It runs on a 15 minute chart (the Ripple) and checks the 1 hour (Wave) and 4 hour (Tide) Bollinger Bands in the background. It trades with the 4 hour trend, enters when a 15 minute pullback against it fails at the band, and exits on the Heikin Ashi colour change. Everything around the trade comes straight from the SN 5 EMA script: the lines, the labels, the table and the alerts.</p>
+<div class="chart"><svg id="c" role="img" aria-label="Sample 15 minute chart with a long and a short trade"></svg>
+<table class="tbl" id="t"></table></div>
+<p class="note">Sample data drawn to show the idea, not a real BTC chart.</p>
+
+<h2>How a trade happens</h2>
+<div class="steps">
+<div><b>1. Tide, 4h</b>Price has challenged the upper band (for longs) or the lower band (for shorts). This sets the side.</div>
+<div><b>2. Wave, 1h</b>Upper band challenged too, or BKP at the lower band (longs). Lower band challenged or BKT for shorts.</div>
+<div><b>3. Ripple, 15m</b>A pullback pokes through the opposite band and fails: it closes back inside.</div>
+<div><b>4. Trigger</b>The first Heikin Ashi candle that flips colour arms the setup. The entry is a stop order at that candle's high (long) or low (short), like 5 EMA.</div>
+</div>
+
+<h2>Entry rules</h2>
+<div class="cols">
+<div class="card"><h3>Required (all four)</h3><ol>
+<li>Tide 4h: band challenged in the trade direction</li>
+<li>Wave 1h: band challenged in the trade direction, or BKP / BKT</li>
+<li>Ripple 15m: the opposite band challenge failed</li>
+<li>Ripple 15m: Heikin Ashi colour change</li></ol></div>
+<div class="card"><h3>Confluence score <span class="tag">need 3, RSI one of them</span></h3><ul>
+<li>RSI above 40 for longs, below 60 for shorts (best crossing 60 / 40)</li>
+<li>BKP / BKT on the 15m band</li>
+<li>Reversal candle or long wick without follow-up</li>
+<li>Support or resistance at the 50 EMA</li>
+<li>Stochastic crossover from oversold / overbought</li>
+<li>Fib retracement under 61.8% of the last swing</li>
+<li>1h ADX in Ungli state, DI in favour</li>
+<li>Divergence in favour</li></ul>
+<p class="note" style="margin-top:8px">The table shows the score on every setup, so you can see why a trade was or wasn't taken.</p></div>
+</div>
+
+<h2>Stop and exit</h2>
+<div class="cols">
+<div class="card"><h3>Stop loss</h3><ul>
+<li>At the low of the candle that challenged the band (high for shorts). This is the 1R used for sizing.</li>
+<li>Exit early if a Heikin Ashi candle of the opposite colour closes past the first trigger candle's open.</li>
+<li>Time stop: no follow-up within 4 candles, exit.</li></ul></div>
+<div class="card"><h3>Taking profit</h3><ul>
+<li>Trail: exit when the 15m Heikin Ashi flips back.</li>
+<li>Exit if 1h ADX reaches 60 (unsustainable).</li>
+<li>Exit at an opposite reversal pattern.</li>
+<li>5 EMA's R targets (T1, T2, T3, stop to entry after T2) stay as an option you can switch on.</li></ul></div>
+</div>
+
+<h2>Defaults I picked, change any of them</h2>
+<div class="card"><ul>
+<li><span class="must">Exit:</span> the AS exits above are the default; 5 EMA's fixed R targets are an option.</li>
+<li><span class="must">Entry:</span> stop order at the trigger candle's high or low, not on its close.</li>
+<li><span class="must">Alerts:</span> signals only, no Shark or Delta orders.</li>
+<li>Band challenge means a close beyond the band, not a wick touch.</li>
+<li>Settings: BB 20/2, ADX 14, RSI 14, stochastic 5/3/3, MACD 12/26/9, 50 EMA.</li>
+<li>Heavy volume is 50% above the last 10 candles' average.</li>
+<li>Both directions are on; each can be switched off.</li></ul></div>
+</main>
+<script>
+{
+// deterministic sample price path, with two scripted band challenges
+let s=7;const r=()=>(s=(s*16807)%2147483647)/2147483647-.5;
+const seg=[[36,.45],[9,-1.5],[1,'L'],[26,1.0],[10,.05],[22,-1.1],[6,1.3],[1,'H'],[22,-1.15]];
+let p=100,C=[],F={};seg.forEach(([n,d])=>{for(let i=0;i<n;i++){const o=p;
+ if(d==='L'){p=o+.6;C.push({o,c:p,h:p+.4,l:o-4.2});F.L=C.length-1;continue}
+ if(d==='H'){p=o-.6;C.push({o,c:p,h:o+4.2,l:p-.4});F.H=C.length-1;continue}
+ p+=d+r()*1.1;const h=Math.max(o,p)+Math.abs(r())*.9,l=Math.min(o,p)-Math.abs(r())*.9;C.push({o,c:p,h,l})}});
+// BB 20,2
+C.forEach((k,i)=>{if(i<19)return;const w=C.slice(i-19,i+1).map(x=>x.c),m=w.reduce((a,b)=>a+b)/20,sd=Math.sqrt(w.reduce((a,b)=>a+(b-m)**2,0)/20);k.m=m;k.u=m+2*sd;k.d=m-2*sd});
+// Heikin Ashi
+C.forEach((k,i)=>{k.hc=(k.o+k.h+k.l+k.c)/4;k.ho=i?(C[i-1].ho+C[i-1].hc)/2:(k.o+k.c)/2;k.g=k.hc>=k.ho});
+// trades by the Ripple rules (Tide and Wave taken as in favour on this sample)
+const T=[];[[F.L,1],[F.H,-1]].forEach(([ch,dir])=>{
+ let j=ch;while(j<C.length-1&&C[j].g!==(dir>0))j++;
+ const tr={dir,ch,arm:j,sl:dir>0?C[ch].l:C[ch].h,ep:dir>0?C[j].h:C[j].l};
+ let e=j+1;while(e<C.length-1&&(dir>0?C[e].h<tr.ep:C[e].l>tr.ep))e++;tr.e=e;
+ let x=e+2;while(x<C.length-1&&C[x].g===(dir>0))x++;tr.x=x;tr.xp=C[x].c;T.push(tr)});
+const svg=document.getElementById('c');
+function draw(){const W=svg.clientWidth,H=svg.clientHeight,pl=8,pr=64,pt=16,pb=24;
+ const lo=Math.min(...C.map(k=>Math.min(k.l,k.d||1e9)))-1,hi=Math.max(...C.map(k=>Math.max(k.h,k.u||-1e9)))+1;
+ const X=i=>pl+(i+.5)*(W-pl-pr)/C.length,Y=v=>pt+(hi-v)/(hi-lo)*(H-pt-pb),bw=Math.max(2,(W-pl-pr)/C.length*.6);
+ let g='';const pth=key=>'M'+C.map((k,i)=>k[key]?X(i).toFixed(1)+','+Y(k[key]).toFixed(1):null).filter(Boolean).join('L');
+ g+=`<path d="${pth('u')}L${C.map((k,i)=>[i,k]).filter(a=>a[1].d).reverse().map(([i,k])=>X(i).toFixed(1)+','+Y(k.d).toFixed(1)).join('L')}Z" fill="#8f7aa822"/>`;
+ ['u','d'].forEach(b=>g+=`<path d="${pth(b)}" fill="none" stroke="#8f7aa8" stroke-width="1.3"/>`);
+ g+=`<path d="${pth('m')}" fill="none" stroke="#8f7aa8" stroke-dasharray="3 3"/>`;
+ C.forEach((k,i)=>{const col=k.g?'#26a69a':'#ef5350';g+=`<line x1="${X(i)}" x2="${X(i)}" y1="${Y(Math.max(k.h,k.ho,k.hc))}" y2="${Y(Math.min(k.l,k.ho,k.hc))}" stroke="${col}"/><rect x="${X(i)-bw/2}" y="${Y(Math.max(k.ho,k.hc))}" width="${bw}" height="${Math.max(1,Math.abs(Y(k.ho)-Y(k.hc)))}" fill="${col}"/>`});
+ const lab=(x,y,t,c,up)=>`<rect x="${x-46}" y="${up?y-24:y+6}" width="92" height="18" rx="3" fill="${c}"/><text x="${x}" y="${up?y-11:y+19}" fill="#fff" font-size="11" text-anchor="middle" font-family="Inter">${t}</text>`;
+ const tag=(x2,y,t,c)=>`<text x="${x2+4}" y="${y+4}" fill="${c}" font-size="11" font-family="Inter">${t}</text>`;
+ T.forEach(t=>{const L=t.dir>0,x1=X(t.e)-bw,x2=X(t.x)+bw;
+  g+=`<circle cx="${X(t.ch)}" cy="${Y(L?C[t.ch].l:C[t.ch].h)}" r="6" fill="none" stroke="#ff8fa3" stroke-width="1.5"/>`;
+  g+=`<line x1="${x1}" x2="${x2}" y1="${Y(t.ep)}" y2="${Y(t.ep)}" stroke="#2196f3" stroke-width="1.5"/>`+tag(x2,Y(t.ep),'Entry','#64b5f6');
+  g+=`<line x1="${x1}" x2="${x2}" y1="${Y(t.sl)}" y2="${Y(t.sl)}" stroke="#ef5350" stroke-width="1.5" stroke-dasharray="5 3"/>`+tag(x2,Y(t.sl),'SL','#ef5350');
+  const win=(t.xp-t.ep)*t.dir>0;
+  g+=lab(X(t.e),L?Y(C[t.e].l):Y(C[t.e].h),L?'BUY':'SELL',L?'#26a69a':'#ef5350',!L);
+  g+=lab(X(t.x),L?Y(C[t.x].h):Y(C[t.x].l),'Exit '+(win?'+':'')+((t.xp-t.ep)*t.dir/Math.abs(t.ep-t.sl)).toFixed(1)+'R',win?'#26a69a':'#ef5350',L)});
+ g+=`<text x="${pl+6}" y="${H-8}" fill="#b9a9c6" font-size="11" font-family="Inter">○ band challenge that failed   ■ Heikin Ashi 15m   ▒ Bollinger 20, 2</text>`;
+ svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.innerHTML=g}
+const ro=new ResizeObserver(draw);ro.observe(svg);
+const R=T.map(t=>(t.xp-t.ep)*t.dir/Math.abs(t.ep-t.sl)),net=R.reduce((a,b)=>a+b,0);
+const rows=[['Status','WATCHING'],['Setup','BB MMS/MSS'],['Tide 4h','Lower band challenged'],['Wave 1h','BKT'],['Last setup','SELL'],['Confluence','5 / 8'],['Trades',T.length],['Net R',(net>=0?'+':'')+net.toFixed(1)+'R'],['Exit mode','HA trail']];
+document.getElementById('t').innerHTML=rows.map(([a,b])=>`<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+}
+</script></body></html>
