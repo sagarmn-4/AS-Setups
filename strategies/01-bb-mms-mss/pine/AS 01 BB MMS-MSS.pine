@@ -1,5 +1,5 @@
 //@version=6
-// Last updated: 2026-12-20 21:50 IST
+// Last updated: 2026-12-20 22:05 IST
 //====================================================================
 // AS 01 BB MMS/MSS - Avadhut Sathe "Bollinger Band (MMS/MSS) Setup".
 // Built on the SN 5 EMA framework (sizing, trade lines, labels, table,
@@ -325,7 +325,10 @@ slLineColor = input.color(color.red, "SL", inline = "linecolors", group = groupL
 t1LineColor = input.color(color.blue, "T1", inline = "linecolors", group = groupLevels)
 t2LineColor = input.color(color.purple, "T2", inline = "linecolors", group = groupLevels)
 t3LineColor = input.color(color.teal, "T3", inline = "linecolors", group = groupLevels)
-showBands = input.bool(true, "Show Bollinger Bands and 50 EMA", group = groupLevels)
+showBands = input.bool(true, "Show Bollinger Bands (chart timeframe, the Ripple)", group = groupLevels)
+showEma50 = input.bool(true, "Show 50 EMA (used by the confluence check)", group = groupLevels)
+showWaveBands = input.bool(false, "Also show Wave (1h) Bollinger Bands", group = groupLevels)
+showTideBands = input.bool(false, "Also show Tide (4h) Bollinger Bands", group = groupLevels)
 //--------------------------------------------------------------------
 // 12. CHART DISPLAY: LABELS
 //--------------------------------------------------------------------
@@ -1324,10 +1327,22 @@ if barstate.islast and showExitLabels and not isFlat and not na(tradeEntryBar)
 //====================================================================
 // PLOTS
 //====================================================================
-plot(showBands ? bbUp : na, "BB upper", color = color.new(color.purple, 20), linewidth = 1)
-plot(showBands ? bbLo : na, "BB lower", color = color.new(color.purple, 20), linewidth = 1)
-plot(showBands ? bbMid : na, "BB middle", color = color.new(color.gray, 40), linewidth = 1, style = plot.style_circles)
-plot(showBands ? ema50 : na, "EMA 50", color = color.new(color.blue, 30), linewidth = 2)
+// Bollinger Bands on the chart timeframe: the same bands the strategy tests (length and multiplier from inputs)
+pBbUp = plot(showBands ? bbUp : na, "BB upper (chart TF)", color = color.new(color.blue, 0), linewidth = 1)
+pBbLo = plot(showBands ? bbLo : na, "BB lower (chart TF)", color = color.new(color.blue, 0), linewidth = 1)
+plot(showBands ? bbMid : na, "BB basis (chart TF)", color = color.new(color.orange, 0), linewidth = 1)
+fill(pBbUp, pBbLo, color = color.new(color.blue, 94), title = "BB fill")
+// Optional higher-timeframe bands (display only; they step with each higher-timeframe candle)
+f_bbHtf() =>
+    [m, u, l] = ta.bb(close, bbLength, bbMult)
+    [u, l]
+[waveBbUp, waveBbLo] = request.security(syminfo.tickerid, waveTfInput, f_bbHtf())
+[tideBbUp, tideBbLo] = request.security(syminfo.tickerid, tideTfInput, f_bbHtf())
+plot(showWaveBands ? waveBbUp : na, "Wave BB upper (1h)", color = color.new(color.purple, 0), linewidth = 1, style = plot.style_stepline)
+plot(showWaveBands ? waveBbLo : na, "Wave BB lower (1h)", color = color.new(color.purple, 0), linewidth = 1, style = plot.style_stepline)
+plot(showTideBands ? tideBbUp : na, "Tide BB upper (4h)", color = color.new(color.red, 0), linewidth = 1, style = plot.style_stepline)
+plot(showTideBands ? tideBbLo : na, "Tide BB lower (4h)", color = color.new(color.red, 0), linewidth = 1, style = plot.style_stepline)
+plot(showEma50 ? ema50 : na, "EMA 50", color = color.new(color.blue, 30), linewidth = 2)
 //====================================================================
 // INFORMATION TABLE
 //====================================================================
