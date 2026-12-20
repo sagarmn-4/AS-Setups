@@ -1,5 +1,5 @@
 //@version=6
-// Last updated: 2026-12-20 23:40 IST
+// Last updated: 2026-12-20 23:55 IST
 //====================================================================
 // AS 01 BB MMS/MSS - Avadhut Sathe "Bollinger Band (MMS/MSS) Setup".
 // Built on the SN 5 EMA framework (sizing, trade lines, labels, table,
@@ -44,6 +44,8 @@ strategy(
      calc_on_order_fills = true,
      calc_on_every_tick = true,
      initial_capital = 1176,
+     margin_long = 2,
+     margin_short = 2,
      max_lines_count = 500,
      max_labels_count = 500
 )
