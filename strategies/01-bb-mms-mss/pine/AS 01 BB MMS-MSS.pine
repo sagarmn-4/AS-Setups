@@ -1,5 +1,5 @@
 //@version=6
-// Last updated: 2026-12-20 22:15 IST
+// Last updated: 2026-12-20 23:40 IST
 //====================================================================
 // AS 01 BB MMS/MSS - Avadhut Sathe "Bollinger Band (MMS/MSS) Setup".
 // Built on the SN 5 EMA framework (sizing, trade lines, labels, table,
@@ -43,7 +43,7 @@ strategy(
      process_orders_on_close = false,
      calc_on_order_fills = true,
      calc_on_every_tick = true,
-     initial_capital = 100000,
+     initial_capital = 1176,
      max_lines_count = 500,
      max_labels_count = 500
 )
@@ -95,10 +95,30 @@ asMode = exitModeInput == "AS exits (HA trail)"
 //--------------------------------------------------------------------
 // 2. POSITION SIZING
 //--------------------------------------------------------------------
-tradingCapitalUSD = input.float(
-     1000,
-     "Capital available (USD)",
+usdInrRate = input.float(
+     85,
+     "USD to INR rate (display and capital)",
+     minval = 0.01,
+     tooltip = "Assumed exchange rate. The capital below is entered in INR and converted to USD with this rate (the tester runs in USD). The strategy's starting capital in the tester is fixed at 1,176 USD (100,000 INR at 85) and does not follow this input.",
+     group = groupPosition
+)
+capitalINRInput = input.float(
+     100000,
+     "Capital available (INR)",
      minval = 1,
+     group = groupPosition
+)
+tradingCapitalUSD = capitalINRInput / usdInrRate
+fixedQtyOn = input.bool(
+     true,
+     "Fixed quantity",
+     tooltip = "On: every trade uses the quantity below. Off: size from capital, margin utilization and leverage like SN 5 EMA.",
+     group = groupPosition
+)
+fixedQtyInput = input.float(
+     0.1,
+     "Fixed quantity (BTC)",
+     minval = 0.00000001,
      group = groupPosition
 )
 accountModeInput = input.string(
@@ -383,13 +403,6 @@ tablePosition =
      : tablePositionInput == "Bottom Left"
      ? position.bottom_left
      : position.bottom_right
-usdInrRate = input.float(
-     85,
-     "USD to INR rate (display)",
-     minval = 0.01,
-     tooltip = "Used only to show INR amounts in the table and labels.",
-     group = groupTable
-)
 //====================================================================
 // TIMEFRAME CHECK
 //====================================================================
@@ -559,11 +572,12 @@ sellSetupOk = baseSell and sF1 and sellScore >= minConfluence
 //====================================================================
 isFlat = math.abs(strategy.position_size) < 1e-9
 var float dailyRefPrice = na
-rawTradeQty = (targetMarginUSD * leverageMultiplier) / nz(dailyRefPrice, close)
+rawTradeQty = fixedQtyOn ? fixedQtyInput : (targetMarginUSD * leverageMultiplier) / nz(dailyRefPrice, close)
 rawLots = rawTradeQty / lotSize
 lotMagnitude = rawLots > 0 ? math.pow(10, math.floor(math.log10(rawLots))) : 1
 tradeLots = math.round(rawLots / lotMagnitude) * lotMagnitude
 tradeQuantity = tradeLots * lotSize
+usedMarginUSD = tradeQuantity * nz(dailyRefPrice, close) / leverageMultiplier
 minTradeQty = nz(syminfo.mincontract)
 qtyBelowMin = tradeQuantity < minTradeQty
 f_commas(_num) =>
@@ -1430,10 +1444,10 @@ if barstate.islast and showSummaryTable
     table.cell(infoTable, 1, 3, f_commas(capitalUSD) + " USD / " + f_commas(capitalUSD * usdInrRate) + " INR" + (accountModeInput == "Testnet" ? " (testnet)" : ""), text_size = tableTextSize, text_halign = text.align_left)
 
     table.cell(infoTable, 0, 4, "Capital Used", bgcolor = labelBg, text_size = tableTextSize, text_halign = text.align_left)
-    table.cell(infoTable, 1, 4, f_commas(targetMarginUSD) + " USD / " + f_commas(targetMarginUSD * usdInrRate) + " INR", text_size = tableTextSize, text_halign = text.align_left)
+    table.cell(infoTable, 1, 4, f_commas(usedMarginUSD) + " USD / " + f_commas(usedMarginUSD * usdInrRate) + " INR", text_size = tableTextSize, text_halign = text.align_left)
 
     table.cell(infoTable, 0, 5, "Margin Utilization", bgcolor = labelBg, text_size = tableTextSize, text_halign = text.align_left)
-    table.cell(infoTable, 1, 5, marginUtilizationInput + "%", text_size = tableTextSize, text_halign = text.align_left)
+    table.cell(infoTable, 1, 5, str.tostring(math.round(usedMarginUSD / capitalUSD * 100)) + "%", text_size = tableTextSize, text_halign = text.align_left)
 
     table.cell(infoTable, 0, 6, "Leverage", bgcolor = labelBg, text_size = tableTextSize, text_halign = text.align_left)
     table.cell(infoTable, 1, 6, str.tostring(leverageMultiplier, "#") + "x", text_size = tableTextSize, text_halign = text.align_left)
