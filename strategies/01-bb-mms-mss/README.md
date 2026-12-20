@@ -59,4 +59,4 @@ Order: a stop order at the trigger candle's high (long) or low (short), like SN 
 
 ## Status
 
-Outline drafted. Pine script and backtests not started.
+Pine script written (`pine/AS 01 BB MMS-MSS.pine`) and compiling on TradingView, alerts only. Backtests on BTC/ETH not started.

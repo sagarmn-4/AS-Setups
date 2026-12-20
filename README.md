@@ -22,7 +22,7 @@ strategies/
 
 | # | Strategy | Source sheet | Status |
 |---|---|---|---|
-| 01 | [Bollinger Band MMS/MSS](strategies/01-bb-mms-mss/) | Bollinger Band (MMS/MSS) Setup | Outline drafted |
+| 01 | [Bollinger Band MMS/MSS](strategies/01-bb-mms-mss/) | Bollinger Band (MMS/MSS) Setup | Pine script compiles on TradingView (15m BTC), backtests pending |
 | 02 | Fake breakout / breakdown | Fake Breakout / Breakdown Setup | Planned |
 | 03 | SMM double screen | SMM Decision Check List | Planned |
 | 04 | 3rd wave | Check List for 3rd Wave Setup | Planned |
