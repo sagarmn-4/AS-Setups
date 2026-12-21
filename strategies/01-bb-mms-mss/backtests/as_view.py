@@ -169,10 +169,12 @@ def build(cfg):
     for t in tr:
         ref = tv.get(t["t_in"])
         ok = ref and abs(ref[1] - t["pnl"]) < 1
+        pts = (t["exit"] - t["fill"]) * (1 if t["side"] == "BUY" else -1)
         tvcells = (f'<td>{M(ref[1], 2, True) if ref else "-"}</td><td class="{"good" if ok else "bad"}">{"✓" if ok else "✗"}</td>') if base else ""
         rows += (f'<tr><td>{t["no"]}</td><td class="{"good" if t["side"] == "BUY" else "bad"}">{t["side"]}</td>'
                  f'<td data-v="{t["t_in"]}">{ist(t["t_in"]).strftime("%d %b %H:%M")}</td><td data-v="{t["t_out"]}">{ist(t["t_out"]).strftime("%d %b %H:%M")}</td>'
-                 f'<td>{t["fill"]:,.{pd}f}</td><td>{t["sl"]:,.{pd}f}</td><td>{t["exit"]:,.{pd}f}</td><td>{html.escape(t["why"])}</td>'
+                 f'<td>{t["fill"]:,.{pd}f}</td><td>{t["sl"]:,.{pd}f}</td><td>{t["exit"]:,.{pd}f}</td>'
+                 f'<td class="{cls(pts)}" data-v="{pts:.4f}">{pts:+,.{pd}f}</td><td>{html.escape(t["why"])}</td>'
                  f'<td data-v="{t["score"]}">{t["score"]}/8 <small>{t["flags"]}</small></td><td class="{cls(t["pnl"])}">{M(t["pnl"], 2, True)}</td>{tvcells}</tr>')
 
     def mini(t):
@@ -244,7 +246,7 @@ def build(cfg):
 <div class="legend muted"><span style="color:var(--blue)">━ no fees{" (as TradingView)" if base else ""}</span>{'<span style="color:var(--tv)">○ TradingView</span>' if base else ""}<span class="bad">┅ after {B["name"]} fees{" and refund" if shark else ""}</span></div>
 {eqsvg}
 {month_html}
-<h2>Trades</h2><div class="tw"><table><tr><th>#</th><th>Side</th><th>Entry</th><th>Exit</th><th>Fill</th><th>Stop</th><th>Exit price</th><th>Exit reason</th><th>Score and conditions met</th><th>P&amp;L</th>{head_tv}</tr>{rows}</table></div>
+<h2>Trades</h2><div class="tw"><table><tr><th>#</th><th>Side</th><th>Entry</th><th>Exit</th><th>Fill</th><th>Stop</th><th>Exit price</th><th>Points</th><th>Exit reason</th><th>Score and conditions met</th><th>P&amp;L</th>{head_tv}</tr>{rows}</table></div>
 <h2>Each trade: entry, stop-loss and exit{f" (last {MAX_CARDS} of {len(tr)})" if len(tr) > MAX_CARDS else ""}</h2>
 <div class="muted">Orange line: entry, red line: stop-loss, dot: exit. Blue lines: Bollinger bands, orange curve: middle band.</div><div class="grid" style="margin-top:8px">{cards}</div>
 <h2>Notes</h2><ul>
