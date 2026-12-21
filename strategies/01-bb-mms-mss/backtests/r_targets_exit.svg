@@ -1,6 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 350" font-family="Segoe UI,Arial,sans-serif" font-size="12" fill="#444">
-<rect width="680" height="350" fill="#fff"/>
-<defs><marker id="a" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="#E24B4A"/></marker></defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 350" font-family="Segoe UI,Arial,sans-serif" font-size="12" fill="#444" role="img" aria-label="Three exit outcomes with R targets">
+<defs><marker id="aBUY" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="#E24B4A"/></marker></defs>
 <g transform="translate(20,0)"><text x="0" y="24" font-size="14" font-weight="600" fill="#111">SL</text><text x="0" y="42">Stop hit first</text>
 <line x1="48" y1="65" x2="196" y2="65" stroke="#639922" stroke-dasharray="3 3"/><text x="0" y="69">T3 3R</text>
 <line x1="48" y1="120" x2="196" y2="120" stroke="#639922" stroke-dasharray="3 3"/><text x="0" y="124">T2 2R</text>
@@ -30,6 +29,6 @@
 <circle cx="85" cy="175" r="4" fill="#639922"/><text x="96" y="166">25% out</text>
 <circle cx="110" cy="120" r="4" fill="#639922"/><text x="120" y="111">25% out</text>
 <circle cx="140" cy="230" r="4" fill="#BA7517"/><text x="148" y="221">50% out</text>
-<line x1="186" y1="280" x2="186" y2="238" stroke="#E24B4A" stroke-width="1.5" marker-end="url(#a)"/><text x="176" y="262" text-anchor="end">stop moves up</text>
+<line x1="186" y1="280" x2="186" y2="238" stroke="#E24B4A" stroke-width="1.5" marker-end="url(#aBUY)"/><text x="176" y="266" text-anchor="end">stop moves to entry</text>
 <text x="0" y="325" font-size="14" font-weight="600" fill="#111">Win</text></g>
 </svg>

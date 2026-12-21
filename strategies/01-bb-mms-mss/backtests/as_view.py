@@ -10,6 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "backtest_app"))
 import as01 as A  # noqa: E402
+import as_strategy as S  # noqa: E402
 import engine  # noqa: E402
 
 CAP = 1176.0
@@ -44,7 +45,17 @@ STYLE = """
 .asv .ch{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline;margin-bottom:4px}
 .asv .mini{height:auto;width:100%;background:none}
 .asv small{color:var(--muted)}
+.asv tr.lk{cursor:pointer}
+.asv tr.lk:hover td{background:#f3f6fb}
+.asv .ch.lk{cursor:pointer}
+.asv .ch.lk:hover b{text-decoration:underline}
+.asv tr[id],.asv .cardx[id]{scroll-margin-top:56px}
+.asv tr.flash td{animation:flb 2s}
+.asv .cardx.flash{animation:flc 2s}
+@keyframes flb{0%,60%{background:#ffe9bf}100%{background:transparent}}
+@keyframes flc{0%,60%{box-shadow:0 0 0 3px #e0902b}100%{box-shadow:0 0 0 0 transparent}}
 """
+STYLE += S.CSS
 
 
 def _prepared(sym, p):
@@ -164,6 +175,9 @@ def build(cfg):
              f'<polyline points="{poly(cum)}" fill="none" stroke="var(--blue)" stroke-width="2.5"/>{dots}'
              f'<polyline points="{poly(net_fee)}" fill="none" stroke="var(--bad)" stroke-width="2" stroke-dasharray="5 4"/></svg>')
     # ---- table ----
+    shown_nos = {t["no"] for t in tr[-MAX_CARDS:]}
+    lk = lambda t: ' class="lk" title="Click to see this trade on the chart below"' if t["no"] in shown_nos else ""
+
     head_tv = "<th>TradingView</th><th></th>" if base else ""
     rows = ""
     for t in tr:
@@ -171,7 +185,7 @@ def build(cfg):
         ok = ref and abs(ref[1] - t["pnl"]) < 1
         pts = (t["exit"] - t["fill"]) * (1 if t["side"] == "BUY" else -1)
         tvcells = (f'<td>{M(ref[1], 2, True) if ref else "-"}</td><td class="{"good" if ok else "bad"}">{"✓" if ok else "✗"}</td>') if base else ""
-        rows += (f'<tr><td>{t["no"]}</td><td class="{"good" if t["side"] == "BUY" else "bad"}">{t["side"]}</td>'
+        rows += (f'<tr id="tr{t["no"]}" data-no="{t["no"]}"{lk(t)}><td>{t["no"]}</td><td class="{"good" if t["side"] == "BUY" else "bad"}">{t["side"]}</td>'
                  f'<td data-v="{t["t_in"]}">{ist(t["t_in"]).strftime("%d %b %H:%M")}</td><td data-v="{t["t_out"]}">{ist(t["t_out"]).strftime("%d %b %H:%M")}</td>'
                  f'<td>{t["fill"]:,.{pd}f}</td><td>{t["sl"]:,.{pd}f}</td><td>{t["exit"]:,.{pd}f}</td>'
                  f'<td class="{cls(pts)}" data-v="{pts:.4f}">{pts:+,.{pd}f}</td><td>{html.escape(t["why"])}</td>'
@@ -207,7 +221,7 @@ def build(cfg):
 
     shown = tr[-MAX_CARDS:]
     cards = "".join(
-        f'<div class="cardx"><div class="ch"><b>#{t["no"]} {t["side"]}</b> <span class="{cls(t["pnl"])}">{M(t["pnl"], 2, True, True)}</span>'
+        f'<div class="cardx" id="cd{t["no"]}"><div class="ch lk" data-no="{t["no"]}" title="Click to go to this trade in the table"><b>#{t["no"]} {t["side"]}</b> <span class="{cls(t["pnl"])}">{M(t["pnl"], 2, True, True)}</span>'
         f'<small>{ist(t["t_in"]).strftime("%d %b %y %H:%M")} · {html.escape(t["why"])} · {t["score"]}/8</small></div>{mini(t)}</div>' for t in shown)
     banner = ""
     if base:
@@ -246,6 +260,7 @@ def build(cfg):
 <div class="tile"><label>Profit factor</label><b>{pf:.3f}</b>{tvnote("TradingView: 1.399")}</div>
 <div class="tile"><label>Max drawdown, closed trades</label><b>{M(dd, 2, False, True)}</b>{tvnote("TradingView " + M(357.45, 2, False, True) + ", counts open trades too")}</div>
 </div>
+{S.section(exit_mode, tgt, tdesc, minconf, qty, sym[:-3])}
 <h2>Cumulative P&amp;L</h2>
 <div class="legend muted"><span style="color:var(--blue)">━ no fees{" (as TradingView)" if base else ""}</span>{'<span style="color:var(--tv)">○ TradingView</span>' if base else ""}<span class="bad">┅ after {B["name"]} fees{" and refund" if shark else ""}</span></div>
 {eqsvg}
