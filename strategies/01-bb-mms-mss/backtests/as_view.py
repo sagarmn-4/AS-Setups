@@ -222,15 +222,19 @@ def build(cfg):
     else:
         fee_tile = (f'<div class="tile"><label>Net after Delta fees</label><b class="{cls(final)}">{M(final, 2, True, True)}</b>'
                     f'<label>fees {M(fees, 2, False, True)} · {M(net - fees_s, 2, True, True)} with Scalper Offer</label></div>')
+    cum = [CAP]
+    for k, m in sorted(months.items()):
+        cum.append(cum[-1] + m["after"] + m["refund"])
+    capcell = dict(zip(sorted(months), cum[1:]))
     mrows = "".join(
         f'<tr><td>{k}</td><td>{m["n"]}</td><td class="{cls(m["pnl"])}">{M(m["pnl"], 2, True)}</td><td>{M(m["fee"])}</td>'
         f'<td class="{cls(m["after"])}">{M(m["after"], 2, True)}</td>'
         + (f'<td>{"✓ profitable" if m["after"] > 0 else "no refund"}</td><td class="good">{M(m["refund"], 2, True) if m["refund"] else "-"}</td>'
-           f'<td class="{cls(m["after"] + m["refund"])}">{M(m["after"] + m["refund"], 2, True)}</td>' if shark else "") + "</tr>"
+           f'<td class="{cls(m["after"] + m["refund"])}">{M(m["after"] + m["refund"], 2, True)}</td>' if shark else "") + f'<td>{M(capcell[k])}</td></tr>'
         for k, m in sorted(months.items()))
     mhead = "<th>Refund</th><th>Refund amount</th><th>Net after refund</th>" if shark else ""
     month_html = (f'<h2>Month by month{" and Shark fee refund" if shark else ""}</h2><div class="tw"><table><tr><th>Month</th><th>Trades</th>'
-                  f'<th>P&amp;L before fees</th><th>Fees</th><th>Net after fees</th>{mhead}</tr>{mrows}</table></div>')
+                  f'<th>P&amp;L before fees</th><th>Fees</th><th>Net after fees</th>{mhead}<th>Capital at month end</th></tr>{mrows}</table></div>')
     coin = sym[:-3]
     doc = f"""<style>{STYLE}</style><div class="asv" data-rate="{USD_INR}">
 <div class="muted">{coin} · {qty:g} {coin} per trade · 15-minute chart, Delta Exchange India data · {ist(s).strftime("%d %b %Y")} to {ist(e - 86400).strftime("%d %b %Y")} · times in IST · minimum confluence score {minconf} of 8 · starting capital ${CAP:,.0f}<br>Exit: <b>{tdesc}</b><br>Broker: <b>{B["name"]}</b>, all orders taker {B["taker"]}% + 18% GST{f" · monthly refund of the commission up to ₹{REFUND_CAP_INR:,.0f} when the month is profitable after fees" if shark else ""}</div>
