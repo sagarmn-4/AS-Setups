@@ -1,32 +1,30 @@
 //@version=6
-// Last updated: 2026-12-20 23:55 IST
+// Last updated: 2026-12-21 10:30 IST
 //====================================================================
 // AS 01 BB MMS/MSS - Avadhut Sathe "Bollinger Band (MMS/MSS) Setup".
 // Built on the SN 5 EMA framework (sizing, trade lines, labels, table,
 // alerts). Only the setup logic and the exit logic are different.
 // Outline and rules: strategies/01-bb-mms-mss/README.md
 //====================================================================
-// RULES (run on the 15-minute chart = Ripple)
-// - TIDE (4h) and WAVE (1h) Bollinger Bands are read from the last CLOSED
-//   higher-timeframe bar, so nothing repaints.
-// - BUY needs all four:
-//     1. Tide: a 4h close above the upper band within N bars, price still above the middle band
-//     2. Wave: the same on 1h, OR BKP (1h low touched the lower band and closed back above it)
-//     3. Ripple: a failed downside challenge (a candle's low pokes below the lower band
-//        and it closes back inside) within the last few candles
-//     4. Ripple: Heikin Ashi colour flips red to green. That candle is the trigger candle.
-//   plus a confluence score of at least 3 out of 8, and RSI must be one of them.
-// - SELL is the mirror image (lower band on Tide and Wave or BKT, failed upside challenge,
-//   Heikin Ashi green to red).
-// - Entry: a stop order at the trigger candle's high (BUY) or low (SELL). It is valid for
-//   the next candle only, like SN 5 EMA.
-// - Stop loss: the extreme of the failed-challenge candles (lowest low for BUY, highest
-//   high for SELL), plus the optional % SL buffer.
-// - AS exits (default): Heikin Ashi flips against the trade, time stop after N candles
-//   with no follow-up, 1h ADX at the exhaustion level, or an opposite engulfing candle.
-//   The exit order fills on the next candle's open.
-// - R targets (option): the SN 5 EMA ladder, 1R / 2R / 3R with 25 / 25 / 50 split and the
-//   stop moved to entry after Target 2.
+// RULES (any chart timeframe from 15 minutes up; backtest default is the 15-minute chart)
+// - WEAPON candle = a candle that CLOSES outside the Bollinger Band (PAPA p42).
+// - BUY needs, on the weapon candle close:
+//     1. Close above the upper band (the challenge)
+//     2. Ungli: ADX(14) rising, at least 12, and it started from 15 or lower recently
+//     3. +DI above -DI
+//     4. RSI(14) above 60
+//   SELL is the mirror image (close below the lower band, -DI above +DI, RSI below 40).
+// - Entry: next candle's open after the weapon candle (default), or a stop order at the weapon
+//   candle's high (BUY) / low (SELL), valid for the next candle only.
+// - Stop loss: the weapon candle's low (BUY) / high (SELL), plus the optional % SL buffer.
+// - AS exits (default): (a) no follow-up candle - a close beyond the weapon candle's high (BUY)
+//   or low (SELL) - within N candles of the weapon, (b) ADX reaches 60, (c) price reaches the
+//   nearest major support/resistance (confirmed swing pivot above/below the entry), or the stop.
+//   Exit orders fill on the next candle's open, the S/R exit is a limit at the pivot.
+// - R targets (option): the SN 5 EMA ladder, 1R / 2R / 3R with 25 / 25 / 50 split.
+// - SMM extras, each a switch in group 8 and OFF by default: 2% risk sizing, reward:risk >= 3
+//   (target = the nearest swing S/R), stop after 4 losses in a row (until the next study day),
+//   4h MACD histogram slope, volume above its average on the weapon candle.
 // - One trade at a time. Daily caps, study day, sizing and cooldown work as in SN 5 EMA.
 //
 // BEHAVIOUR NOTES - same safeguards as SN 5 EMA, do not break them
@@ -57,9 +55,9 @@ groupPosition = "2. Position Sizing"
 groupExits = "3. Stop Loss"
 groupTargets = "4. Targets (R-targets mode only)"
 groupDaily = "5. Daily Limits"
-groupBB = "6. Entry: Bollinger Bands and Heikin Ashi"
-groupConf = "7. Entry: Confluence Score"
-groupAsExit = "8. AS Exits"
+groupBB = "6. Entry: Weapon Candle, Ungli, RSI"
+groupAsExit = "7. AS Exits"
+groupSMM = "8. SMM Extras (off by default)"
 groupCooldown = "9. Entry Filter: Cooldown"
 groupAlerts = "10. Alerts"
 groupLevels = "11. Chart Display: Levels"
@@ -77,20 +75,14 @@ sideModeInput = input.string(
 tideTfInput = input.timeframe(
      "240",
      "Tide timeframe",
-     tooltip = "Direction of the trend. Read from the last closed bar of this timeframe.",
-     group = groupStrategy
-)
-waveTfInput = input.timeframe(
-     "60",
-     "Wave timeframe",
-     tooltip = "The pullback timeframe. Read from the last closed bar of this timeframe. The chart itself is the Ripple (15 minutes).",
+     tooltip = "Used only by the 4h MACD slope filter (group 8, off by default). Read from the last closed bar of this timeframe.",
      group = groupStrategy
 )
 exitModeInput = input.string(
      "AS exits (HA trail)",
      "Exit mode",
      options = ["AS exits (HA trail)", "R targets (T1-T3)"],
-     tooltip = "AS exits: the whole position exits on a Heikin Ashi flip against the trade, a time stop, high 1h ADX, or an opposite engulfing candle, or at the stop loss. R targets: the SN 5 EMA ladder (T1 / T2 / T3 with the stop moved to entry after T2). The AS exit settings are in group 8.",
+     tooltip = "AS exits: the whole position exits when there is no follow-up candle, ADX reaches the exhaustion level, price reaches major S/R, or at the stop loss. R targets: the SN 5 EMA ladder (T1 / T2 / T3 with the stop moved to entry after T2). The AS exit settings are in group 7.",
      group = groupStrategy
 )
 asMode = exitModeInput == "AS exits (HA trail)"
@@ -211,87 +203,96 @@ dayStartMinute = input.int(30, "Day starts at (IST): minute", minval = 0, maxval
 maxEntriesPerDay = input.int(10, "Max entries per day", minval = 1, group = groupDaily)
 maxFullSL = input.int(10, "Max losing trades per day", minval = 1, group = groupDaily)
 //--------------------------------------------------------------------
-// 6. ENTRY: BOLLINGER BANDS AND HEIKIN ASHI
+// 6. ENTRY: WEAPON CANDLE, UNGLI, RSI
 //--------------------------------------------------------------------
 bbLength = input.int(20, "Bollinger length", minval = 2, group = groupBB)
 bbMult = input.float(2.0, "Bollinger multiplier", minval = 0.1, step = 0.1, group = groupBB)
-tideLookback = input.int(
-     6,
-     "Tide: band challenge lookback (Tide bars)",
-     minval = 1,
-     tooltip = "Tide counts as challenged while a Tide close beyond the band happened within this many Tide bars and price is still on that side of the middle band. 6 bars of 4h = 24 hours.",
-     group = groupBB
-)
-waveLookback = input.int(
-     6,
-     "Wave: band challenge lookback (Wave bars)",
-     minval = 1,
-     group = groupBB
-)
-bkLookback = input.int(
-     3,
-     "Wave: BKP / BKT lookback (Wave bars)",
-     minval = 1,
-     tooltip = "BKP: the Wave low touched the lower band and the bar closed back above it. BKT is the mirror at the upper band.",
-     group = groupBB
-)
-failWindow = input.int(
-     5,
-     "Failed challenge window (candles)",
-     minval = 0,
-     tooltip = "The Heikin Ashi flip must come within this many candles of the failed band challenge (0 = on the same candle).",
-     group = groupBB
-)
-//--------------------------------------------------------------------
-// 7. ENTRY: CONFLUENCE SCORE
-//--------------------------------------------------------------------
-minConfluence = input.int(
-     3,
-     "Minimum confluence score (of 8)",
-     minval = 0,
-     maxval = 8,
-     tooltip = "Points: RSI, BKP/BKT on the 15m band, reversal candle or long wick, 50 EMA support/resistance, stochastic crossover, Fib retracement under the limit, Wave ADX Ungli with DI in favour, RSI divergence. RSI must be one of the points.",
-     group = groupConf
-)
-rsiLength = input.int(14, "RSI length", minval = 2, group = groupConf)
-rsiBuyMin = input.float(40, "RSI: BUY needs above", group = groupConf)
-rsiSellMax = input.float(60, "RSI: SELL needs below", group = groupConf)
-emaTrendLength = input.int(50, "EMA length (support / resistance)", minval = 2, group = groupConf)
-stochLength = input.int(5, "Stochastic length", minval = 1, group = groupConf)
-stochSmooth = input.int(3, "Stochastic smoothing", minval = 1, group = groupConf)
-fibMaxPct = input.float(61.8, "Fib retracement limit (%)", minval = 10, maxval = 100, group = groupConf)
-pivotLength = input.int(5, "Swing pivot length (Fib and divergence)", minval = 2, group = groupConf)
-adxLength = input.int(14, "Wave ADX length", minval = 2, group = groupConf)
+rsiLength = input.int(14, "RSI length", minval = 2, group = groupBB)
+rsiBuyMin = input.float(60, "RSI: BUY needs above", group = groupBB)
+rsiSellMax = input.float(40, "RSI: SELL needs below", group = groupBB)
+adxLength = input.int(14, "ADX length (also DI)", minval = 2, group = groupBB)
 adxUngliMin = input.float(
      12,
      "Ungli: ADX must be at least",
      minval = 0,
-     tooltip = "Ungli = the Wave ADX is turning up (higher than the previous Wave bar) and is at least this value. Below 12-15 the trend is not trusted.",
-     group = groupConf
+     tooltip = "Ungli = ADX rising (higher than the previous candle), at least this value, and it was at or below the 'started from' level within the lookback. Below 12-15 the trend is not trusted.",
+     group = groupBB
 )
-//--------------------------------------------------------------------
-// 8. AS EXITS (AS exits mode only)
-//--------------------------------------------------------------------
-useHaExit = input.bool(
+adxStartMax = input.float(15, "Ungli: ADX started from at most", minval = 0, group = groupBB)
+ungliLookback = input.int(10, "Ungli: lookback for the start (candles)", minval = 2, group = groupBB)
+freshOnly = input.bool(
      true,
-     "Exit on Heikin Ashi flip",
-     tooltip = "Exit when a Heikin Ashi candle closes against the trade. On the entry candle it only counts if it closes beyond the trigger candle's Heikin Ashi open.",
+     "Weapon must be the first close outside the band",
+     tooltip = "On: a candle only counts as the weapon if the previous candle did not already close outside the same band.",
+     group = groupBB
+)
+entryModeInput = input.string(
+     "Weapon close (next open)",
+     "Entry",
+     options = ["Weapon close (next open)", "Weapon high/low break (stop)"],
+     tooltip = "Weapon close: enter at the next candle's open. Weapon break: a stop order at the weapon candle's high (BUY) / low (SELL), valid for the next candle only.",
+     group = groupBB
+)
+entryStopMode = entryModeInput == "Weapon high/low break (stop)"
+//--------------------------------------------------------------------
+// 7. AS EXITS (AS exits mode only)
+//--------------------------------------------------------------------
+useFollowExit = input.bool(
+     true,
+     "Exit if no follow-up candle",
+     tooltip = "Follow-up = a candle closing above the weapon candle's high (BUY) / below its low (SELL). If none comes within the window, the trade exits.",
      group = groupAsExit
 )
-useTimeStop = input.bool(true, "Time stop", group = groupAsExit)
-timeStopBars = input.int(4, "Time stop: after (candles)", minval = 1, active = useTimeStop, group = groupAsExit)
-timeStopMinR = input.float(
-     0.5,
-     "Time stop: follow-up needed (R)",
-     minval = 0,
-     step = 0.1,
-     tooltip = "If price has not moved at least this many R in favour by the time stop candle, the trade exits.",
-     active = useTimeStop,
-     group = groupAsExit
-)
-useAdxExit = input.bool(true, "Exit when Wave ADX is exhausted", group = groupAsExit)
+followWindow = input.int(5, "Follow-up window (candles after the weapon)", minval = 1, active = useFollowExit, group = groupAsExit)
+useAdxExit = input.bool(true, "Exit when ADX is exhausted", group = groupAsExit)
 adxExitLevel = input.float(60, "ADX exhaustion level", minval = 20, active = useAdxExit, group = groupAsExit)
-useReversalExit = input.bool(true, "Exit on an opposite engulfing candle", group = groupAsExit)
+useSrExit = input.bool(
+     true,
+     "Exit at major support / resistance",
+     tooltip = "Proxy: the nearest confirmed swing pivot beyond the entry (above for BUY, below for SELL), placed as a limit exit.",
+     group = groupAsExit
+)
+srLength = input.int(10, "Swing pivot length (each side)", minval = 2, group = groupAsExit)
+//--------------------------------------------------------------------
+// 8. SMM EXTRAS (toggles for backtest comparison, all off)
+//--------------------------------------------------------------------
+useRiskSizing = input.bool(
+     false,
+     "Risk sizing (% of equity at risk per trade)",
+     tooltip = "On: quantity = equity x risk % / stop distance (capped by leverage), replacing the fixed quantity. SMM p75-76.",
+     group = groupSMM
+)
+riskPct = input.float(2.0, "Risk per trade (%)", minval = 0.1, step = 0.1, active = useRiskSizing, group = groupSMM)
+useRR = input.bool(
+     false,
+     "Skip trades with reward:risk below minimum",
+     tooltip = "Reward = distance to the nearest swing S/R beyond the entry. No S/R known = skip. SMM p72.",
+     group = groupSMM
+)
+minRR = input.float(3.0, "Minimum reward:risk", minval = 0.5, step = 0.5, active = useRR, group = groupSMM)
+useLossStop = input.bool(
+     false,
+     "Stop after consecutive losses",
+     tooltip = "No new setups after this many losing trades in a row, until the next study day. SMM p75.",
+     group = groupSMM
+)
+maxConsecLosses = input.int(4, "Consecutive losses allowed", minval = 1, active = useLossStop, group = groupSMM)
+useTideMacd = input.bool(
+     false,
+     "Tide filter: 4h MACD histogram slope",
+     tooltip = "BUY only while the Tide timeframe's MACD histogram is rising, SELL only while it is falling (last closed bar). SMM p70-71.",
+     group = groupSMM
+)
+macdFast = input.int(12, "MACD fast", minval = 2, active = useTideMacd, group = groupSMM)
+macdSlow = input.int(26, "MACD slow", minval = 3, active = useTideMacd, group = groupSMM)
+macdSignal = input.int(9, "MACD signal", minval = 1, active = useTideMacd, group = groupSMM)
+useVolume = input.bool(
+     false,
+     "Volume confirmation on the weapon candle",
+     tooltip = "The weapon candle's volume must be above its average. PAPA p42.",
+     group = groupSMM
+)
+volLength = input.int(20, "Volume average length", minval = 2, active = useVolume, group = groupSMM)
 //--------------------------------------------------------------------
 // 9. ENTRY FILTER: COOLDOWN
 //--------------------------------------------------------------------
@@ -348,9 +349,7 @@ t1LineColor = input.color(color.blue, "T1", inline = "linecolors", group = group
 t2LineColor = input.color(color.purple, "T2", inline = "linecolors", group = groupLevels)
 t3LineColor = input.color(color.teal, "T3", inline = "linecolors", group = groupLevels)
 showBands = input.bool(true, "Show Bollinger Bands (chart timeframe, the Ripple)", group = groupLevels)
-showEma50 = input.bool(true, "Show 50 EMA (used by the confluence check)", group = groupLevels)
-showWaveBands = input.bool(false, "Also show Wave (1h) Bollinger Bands", group = groupLevels)
-showTideBands = input.bool(false, "Also show Tide (4h) Bollinger Bands", group = groupLevels)
+showWeapon = input.bool(true, "Mark weapon candles", group = groupLevels)
 //--------------------------------------------------------------------
 // 12. CHART DISPLAY: LABELS
 //--------------------------------------------------------------------
@@ -411,7 +410,7 @@ tablePosition =
 chartSeconds = timeframe.in_seconds()
 enableBuy = sideModeInput != "SELL only"
 enableSell = sideModeInput != "BUY only"
-timeframeOk = chartSeconds == 900
+timeframeOk = chartSeconds >= 900
 var table warningTable = table.new(position.top_right, 1, 1)
 if barstate.islast
     if not timeframeOk
@@ -419,158 +418,70 @@ if barstate.islast
              warningTable,
              0,
              0,
-             "AS 01 expects the 15-minute chart\n(Ripple). Tide and Wave are read from\nthe 4h and 1h timeframes in the inputs.",
+             "AS 01 needs a 15-minute or higher chart\n(the book: no lower than 15m).",
              text_color = color.white,
              bgcolor = color.red
         )
     else
         table.clear(warningTable, 0, 0, 0, 0)
 //====================================================================
-// TIDE AND WAVE (higher timeframes, last CLOSED bar only)
+// TIDE FILTER (optional): MACD histogram slope of the Tide timeframe, last CLOSED bar
 //====================================================================
-// Everything is computed on the higher timeframe and returned one bar back with
-// lookahead on: that is the value of the last closed bar, so history and live match.
-f_htf(int chalLb, int bkLb) =>
-    [mid, up, lo] = ta.bb(close, bbLength, bbMult)
-    [diP, diM, adxV] = ta.dmi(adxLength, adxLength)
-    chUpBars = ta.barssince(close > up)
-    chDnBars = ta.barssince(close < lo)
-    bkpBars = ta.barssince(low <= lo and close > lo)
-    bktBars = ta.barssince(high >= up and close < up)
-    bool cUp = nz(chUpBars, 999) <= chalLb and close > mid
-    bool cDn = nz(chDnBars, 999) <= chalLb and close < mid
-    bool bkpOn = nz(bkpBars, 999) <= bkLb and close > lo
-    bool bktOn = nz(bktBars, 999) <= bkLb and close < up
-    bool rising = adxV > adxV[1]
-    [cUp[1], cDn[1], bkpOn[1], bktOn[1], rising[1], adxV[1], diP[1], diM[1]]
-[tideUpCh, tideDnCh, tideBkp, tideBkt, tideRising, tideAdx, tideDiP, tideDiM] =
-     request.security(syminfo.tickerid, tideTfInput, f_htf(tideLookback, bkLookback), lookahead = barmerge.lookahead_on)
-[waveUpCh, waveDnCh, waveBkp, waveBkt, waveRising, waveAdx, waveDiP, waveDiM] =
-     request.security(syminfo.tickerid, waveTfInput, f_htf(waveLookback, bkLookback), lookahead = barmerge.lookahead_on)
-waveUngli = waveRising and nz(waveAdx) >= adxUngliMin
+f_macdHist() =>
+    [mL, mS, mH] = ta.macd(close, macdFast, macdSlow, macdSignal)
+    [mH[1], mH[2]]
+[tideH1, tideH2] = request.security(syminfo.tickerid, tideTfInput, f_macdHist(), lookahead = barmerge.lookahead_on)
+tideUp = nz(tideH1) > nz(tideH2)
+tideDn = nz(tideH1) < nz(tideH2)
 //====================================================================
-// RIPPLE (chart timeframe): bands, Heikin Ashi, indicators
+// BANDS, ADX (UNGLI), DI, RSI, VOLUME, SWING S/R
 //====================================================================
 [bbMid, bbUp, bbLo] = ta.bb(close, bbLength, bbMult)
-rsi15 = ta.rsi(close, rsiLength)
-ema50 = ta.ema(close, emaTrendLength)
-stochK = ta.sma(ta.stoch(close, high, low, stochLength), stochSmooth)
-stochD = ta.sma(stochK, stochSmooth)
-// Heikin Ashi, computed here (not requested) so history and live agree.
-haClose = (open + high + low + close) / 4
-float haOpen = na
-haOpen := na(haOpen[1]) ? (open + close) / 2 : (haOpen[1] + haClose[1]) / 2
-haGreen = haClose > haOpen
-haRed = haClose < haOpen
-haFlipUp = haGreen and not haGreen[1]
-haFlipDn = haRed and not haRed[1]
-// Failed band challenges: the wick pokes beyond the band and the candle closes back inside.
-failDn = low < bbLo and close > bbLo
-failUp = high > bbUp and close < bbUp
-barsFailDn = ta.barssince(failDn)
-barsFailUp = ta.barssince(failUp)
-// Stop reference: the extreme from the failed-challenge candle up to this candle.
-buySlRef = ta.lowest(low, math.max(1, nz(barsFailDn, 0) + 1))
-sellSlRef = ta.highest(high, math.max(1, nz(barsFailUp, 0) + 1))
-// Candle patterns
-bodySize = math.abs(close - open)
-lowerWick = math.min(open, close) - low
-upperWick = high - math.max(open, close)
-candleRange = math.max(high - low, syminfo.mintick)
-bullEngulf = close > open and close[1] < open[1] and close >= open[1] and open <= close[1]
-bearEngulf = close < open and close[1] > open[1] and close <= open[1] and open >= close[1]
-hammer = lowerWick >= 2 * bodySize and lowerWick >= 0.5 * candleRange
-shootingStar = upperWick >= 2 * bodySize and upperWick >= 0.5 * candleRange
-// Swing pivots (confirmed pivotLength bars late): used for Fib retracement and divergence.
-pivHigh = ta.pivothigh(high, pivotLength, pivotLength)
-pivLow = ta.pivotlow(low, pivotLength, pivotLength)
-var float lastPH = na
-var float lastPL = na
-var float waveLowForPH = na
-var float waveHighForPL = na
-var int phIdx = na
-var int plIdx = na
-var float ph1 = na
-var float ph2 = na
-var float rph1 = na
-var float rph2 = na
-var int phBar1 = na
-var float pl1 = na
-var float pl2 = na
-var float rpl1 = na
-var float rpl2 = na
-var int plBar1 = na
-if not na(pivHigh)
-    waveLowForPH := lastPL
-    lastPH := pivHigh
-    phIdx := bar_index - pivotLength
-    ph2 := ph1
-    rph2 := rph1
-    ph1 := pivHigh
-    rph1 := rsi15[pivotLength]
-    phBar1 := bar_index - pivotLength
-if not na(pivLow)
-    waveHighForPL := lastPH
-    lastPL := pivLow
-    plIdx := bar_index - pivotLength
-    pl2 := pl1
-    rpl2 := rpl1
-    pl1 := pivLow
-    rpl1 := rsi15[pivotLength]
-    plBar1 := bar_index - pivotLength
-bullDiv = not na(pl2) and pl1 < pl2 and rpl1 > rpl2 and bar_index - plBar1 <= 40
-bearDiv = not na(ph2) and ph1 > ph2 and rph1 < rph2 and bar_index - phBar1 <= 40
-//--------------------------------------------------------------------
-// CONFLUENCE (8 points per side)
-//--------------------------------------------------------------------
-stochUpRecent = nz(ta.barssince(ta.crossover(stochK, stochD)), 999) <= 2
-stochDnRecent = nz(ta.barssince(ta.crossunder(stochK, stochD)), 999) <= 2
-bkpRipple = nz(ta.barssince(low <= bbLo and close > bbLo and close >= (high + low) / 2), 999) <= 2
-bktRipple = nz(ta.barssince(high >= bbUp and close < bbUp and close <= (high + low) / 2), 999) <= 2
-revBuy = nz(ta.barssince(bullEngulf or hammer), 999) <= 2
-revSell = nz(ta.barssince(bearEngulf or shootingStar), 999) <= 2
-buyFib =
-     not na(waveLowForPH) and not na(phIdx) and lastPH > waveLowForPH and bar_index - phIdx <= 150 and
-     (lastPH - buySlRef) / (lastPH - waveLowForPH) < fibMaxPct / 100
-sellFib =
-     not na(waveHighForPL) and not na(plIdx) and waveHighForPL > lastPL and bar_index - plIdx <= 150 and
-     (sellSlRef - lastPL) / (waveHighForPL - lastPL) < fibMaxPct / 100
-bool bF1 = rsi15 > rsiBuyMin
-bool bF2 = bkpRipple
-bool bF3 = revBuy
-low4 = ta.lowest(low, 4)
-high4 = ta.highest(high, 4)
-bool bF4 = close > ema50 and low4 <= ema50
-bool bF5 = stochUpRecent
-bool bF6 = buyFib
-bool bF7 = waveUngli and nz(waveDiP) > nz(waveDiM)
-bool bF8 = bullDiv
-bool sF1 = rsi15 < rsiSellMax
-bool sF2 = bktRipple
-bool sF3 = revSell
-bool sF4 = close < ema50 and high4 >= ema50
-bool sF5 = stochDnRecent
-bool sF6 = sellFib
-bool sF7 = waveUngli and nz(waveDiM) > nz(waveDiP)
-bool sF8 = bearDiv
-f_pt(bool b) => b ? 1 : 0
-buyScore = f_pt(bF1) + f_pt(bF2) + f_pt(bF3) + f_pt(bF4) + f_pt(bF5) + f_pt(bF6) + f_pt(bF7) + f_pt(bF8)
-sellScore = f_pt(sF1) + f_pt(sF2) + f_pt(sF3) + f_pt(sF4) + f_pt(sF5) + f_pt(sF6) + f_pt(sF7) + f_pt(sF8)
-f_flags(bool a, bool b, bool c, bool d, bool e, bool f, bool g, bool h) =>
-    _s = (a ? "RSI " : "") + (b ? "Band " : "") + (c ? "Candle " : "") + (d ? "EMA50 " : "") +
-         (e ? "Stoch " : "") + (f ? "Fib " : "") + (g ? "ADX " : "") + (h ? "Div" : "")
-    str.trim(_s)
-//--------------------------------------------------------------------
-// ENTRY CONDITIONS
-//--------------------------------------------------------------------
-baseBuy =
-     enableBuy and tideUpCh and (waveUpCh or waveBkp) and haFlipUp and nz(barsFailDn, 999) <= failWindow
-baseSell =
-     enableSell and tideDnCh and (waveDnCh or waveBkt) and haFlipDn and nz(barsFailUp, 999) <= failWindow
-buySetupOk = baseBuy and bF1 and buyScore >= minConfluence
-sellSetupOk = baseSell and sF1 and sellScore >= minConfluence
+rsiV = ta.rsi(close, rsiLength)
+[diP, diM, adxV] = ta.dmi(adxLength, adxLength)
+adxLowRecent = ta.lowest(adxV, ungliLookback)
+ungli = adxV > adxV[1] and adxV >= adxUngliMin and adxLowRecent <= adxStartMax and adxV < adxExitLevel
+volOk = volume > ta.sma(volume, volLength)
+// Swing pivots (confirmed srLength candles late) stand in for major support / resistance.
+srPH = ta.pivothigh(high, srLength, srLength)
+srPL = ta.pivotlow(low, srLength, srLength)
+var float[] srHighs = array.new_float()
+var float[] srLows = array.new_float()
+if not na(srPH)
+    array.push(srHighs, srPH)
+    if array.size(srHighs) > 8
+        array.shift(srHighs)
+if not na(srPL)
+    array.push(srLows, srPL)
+    if array.size(srLows) > 8
+        array.shift(srLows)
+f_nearestAbove(float[] arr, float px) =>
+    float best = na
+    if array.size(arr) > 0
+        for i = 0 to array.size(arr) - 1
+            v = array.get(arr, i)
+            if v > px and (na(best) or v < best)
+                best := v
+    best
+f_nearestBelow(float[] arr, float px) =>
+    float best = na
+    if array.size(arr) > 0
+        for i = 0 to array.size(arr) - 1
+            v = array.get(arr, i)
+            if v < px and (na(best) or v > best)
+                best := v
+    best
+// WEAPON candles: the close challenges the band with Ungli, DI and RSI in favour.
+weaponBuy =
+     enableBuy and close > bbUp and (not freshOnly or not (close[1] > bbUp[1])) and
+     ungli and diP > diM and rsiV > rsiBuyMin and
+     (not useVolume or volOk) and (not useTideMacd or tideUp)
+weaponSell =
+     enableSell and close < bbLo and (not freshOnly or not (close[1] < bbLo[1])) and
+     ungli and diM > diP and rsiV < rsiSellMax and
+     (not useVolume or volOk) and (not useTideMacd or tideDn)
 //====================================================================
-// ATR-FREE HELPERS, POSITION SIZE
+// HELPERS, POSITION SIZE
 //====================================================================
 isFlat = math.abs(strategy.position_size) < 1e-9
 var float dailyRefPrice = na
@@ -581,7 +492,7 @@ tradeLots = math.round(rawLots / lotMagnitude) * lotMagnitude
 tradeQuantity = tradeLots * lotSize
 usedMarginUSD = tradeQuantity * nz(dailyRefPrice, close) / leverageMultiplier
 minTradeQty = nz(syminfo.mincontract)
-qtyBelowMin = tradeQuantity < minTradeQty
+qtyBelowMin = not useRiskSizing and tradeQuantity < minTradeQty
 f_commas(_num) =>
     _rounded = math.round(_num)
     _sign = _rounded < 0 ? "-" : ""
@@ -595,6 +506,13 @@ f_commas(_num) =>
             _out := _out + ","
     _sign + _out
 f_lotsTxt(float _x) => str.tostring(_x, "#")
+// Order quantity for a setup: fixed (or capital based) quantity, or risk sizing from the stop distance.
+f_orderQty(float dist) =>
+    float q = tradeQuantity
+    if useRiskSizing
+        q := dist > 0 ? math.floor(strategy.equity * riskPct / 100 / dist / lotSize) * lotSize : 0.0
+        q := math.min(q, math.floor(strategy.equity * leverageMultiplier / close / lotSize) * lotSize)
+    q
 //====================================================================
 // STUDY DAY
 //====================================================================
@@ -606,19 +524,20 @@ newDay =
 // SETUP STATE
 //====================================================================
 var bool sellArmed = false
-var float sellAlertHigh = na
-var float sellAlertLow = na
+var float sellEntryPx = na
 var float sellSlRefPx = na
-var float sellTrigHaOpen = na
+var float sellWeaponLow = na
+var float sellSrTgt = na
+var float sellQty = na
 var int sellArmBar = na
 var bool buyArmed = false
-var float buyAlertHigh = na
-var float buyAlertLow = na
+var float buyEntryPx = na
 var float buySlRefPx = na
-var float buyTrigHaOpen = na
+var float buyWeaponHigh = na
+var float buySrTgt = na
+var float buyQty = na
 var int buyArmBar = na
 var string lastScoreText = "-"
-var int lastScore = na
 //====================================================================
 // TRADE STATE
 //====================================================================
@@ -634,7 +553,10 @@ var float tradeR = na
 var float tradeTP1 = na
 var float tradeTP2 = na
 var float tradeTP3 = na
-var float tradeTrigHaOpen = na
+var float tradeWeaponLevel = na
+var int tradeWeaponBar = na
+var bool tradeFollowed = false
+var float tradeSrTarget = na
 var float tradeMaxFav = na
 var string pendingExitReason = na
 var string lastLegReason = na
@@ -664,6 +586,7 @@ var color[] logColors = array.new_color()
 //====================================================================
 var int dailyEntryCount = 0
 var int fullSLCount = 0
+var int consecLosses = 0
 var float dailyRealizedPnL = 0.0
 //====================================================================
 // CLOSED-LEG TRACKING
@@ -768,6 +691,7 @@ if newDay
     dailyRefPrice := close
     dailyEntryCount := 0
     fullSLCount := 0
+    consecLosses := 0
     dailyRealizedPnL := 0.0
     if isFlat
         sellArmed := false
@@ -783,6 +707,7 @@ if tradeJustOpened
     if tradeDir != 0
         f_drawTradeEnd()
         lastTradeEndBar := bar_index
+        consecLosses := tradeProfit < 0 ? consecLosses + 1 : 0
         if tradeProfit < 0
             fullSLCount += 1
         if not na(tradeEntryLine)
@@ -806,13 +731,16 @@ if tradeJustOpened
     // Planned levels: entry = the stop-entry trigger (trigger candle extreme). The actual
     // fill only shifts the realised P&L, never the displayed levels.
     tradeFillPrice := strategy.position_avg_price
-    tradeEntryPrice := tradeDir == 1 ? buyAlertHigh : sellAlertLow
+    tradeEntryPrice := tradeDir == 1 ? buyEntryPx : sellEntryPx
     tradeSL := tradeDir == 1 ? buySlRefPx - f_slBuffer(buySlRefPx) : sellSlRefPx + f_slBuffer(sellSlRefPx)
     tradeR := math.abs(tradeEntryPrice - tradeSL)
     tradeTP1 := tradeEntryPrice + tradeDir * tradeR * target1R
     tradeTP2 := tradeEntryPrice + tradeDir * tradeR * target2R
     tradeTP3 := tradeEntryPrice + tradeDir * tradeR * target3R
-    tradeTrigHaOpen := tradeDir == 1 ? buyTrigHaOpen : sellTrigHaOpen
+    tradeWeaponLevel := tradeDir == 1 ? buyWeaponHigh : sellWeaponLow
+    tradeWeaponBar := tradeDir == 1 ? buyArmBar : sellArmBar
+    tradeSrTarget := tradeDir == 1 ? buySrTgt : sellSrTgt
+    tradeFollowed := false
     tradeMaxFav := 0.0
     pendingExitReason := na
     lastLegReason := na
@@ -838,11 +766,11 @@ if tradeJustOpened
          "\nPrice: " + str.tostring(tradeEntryPrice, format.mintick) +
          "\nSL: " + str.tostring(tradeSL, format.mintick) +
          (asMode
-         ? "\nExit: Heikin Ashi flip / time stop / ADX / reversal"
+         ? "\nExit: no follow-up / ADX / S/R"
          : "\nT1: " + str.tostring(tradeTP1, format.mintick) +
               "\nT2: " + str.tostring(tradeTP2, format.mintick) +
               "\nT3: " + str.tostring(tradeTP3, format.mintick)) +
-         "\nConfluence: " + str.tostring(lastScore) + " / 8 (" + lastScoreText + ")"
+         "\nSetup: " + lastScoreText
     if showEntryLabels
         if styleC
             label.new(
@@ -1000,20 +928,20 @@ if tradeJustOpened
     f_pruneLevels(levelKeepTrades)
     if na(lastEntryAlertBar) or bar_index != lastEntryAlertBar
         lastEntryAlertBar := bar_index
-        tradeLotsOpen := tradeLots
+        tradeLotsOpen := (tradeDir == 1 ? buyQty : sellQty) / lotSize
         alert(
              envTag + (tradeDir == 1 ? "🟢 BUY" : "🔴 SELL") + " ENTRY #" + str.tostring(dailyEntryCount) +
                   " | " + syminfo.ticker +
                   " @ " + str.tostring(tradeEntryPrice, format.mintick) +
                   " | SL " + str.tostring(tradeSL, format.mintick) +
                   (asMode
-                  ? " | Exit: HA flip / " + str.tostring(timeStopBars) + "-candle time stop / ADX / reversal"
+                  ? " | Exit: no follow-up in " + str.tostring(followWindow) + " candles / ADX / S/R"
                   : " | T1 " + str.tostring(tradeTP1, format.mintick) +
                        " | T2 " + str.tostring(tradeTP2, format.mintick) +
                        " | T3 " + str.tostring(tradeTP3, format.mintick)) +
                   " | filled " + str.tostring(tradeFillPrice, format.mintick) +
-                  " | Lots " + f_lotsTxt(tradeLots) +
-                  " | Score " + str.tostring(lastScore) + "/8 (" + lastScoreText + ")",
+                  " | Lots " + f_lotsTxt(tradeLotsOpen) +
+                  " | " + lastScoreText,
              alert.freq_all
         )
 //====================================================================
@@ -1027,7 +955,8 @@ if exitsPending and not isFlat and bar_index > tradeEntryBar
         strategy.exit(
              fromId + " SL",
              from_entry = fromId,
-             stop = tradeSL
+             stop = tradeSL,
+             limit = useSrExit ? tradeSrTarget : na
         )
     else
         totalQty = math.abs(strategy.position_size)
@@ -1045,18 +974,13 @@ if not isFlat and not na(tradeEntryBar)
     tradeMaxFav := math.max(nz(tradeMaxFav, 0.0), tradeDir == 1 ? high - tradeEntryPrice : tradeEntryPrice - low)
 if asMode and not isFlat and barstate.isconfirmed and not na(tradeEntryBar) and bar_index >= tradeEntryBar and na(pendingExitReason)
     _long = tradeDir == 1
+    if bar_index > tradeWeaponBar and (_long ? close > tradeWeaponLevel : close < tradeWeaponLevel)
+        tradeFollowed := true
     string _reason = ""
-    if useHaExit and bar_index > tradeEntryBar and (_long ? haRed : haGreen)
-        _reason := "HA flip"
-    if _reason == "" and useHaExit and bar_index == tradeEntryBar and
-         (_long ? (haRed and haClose < tradeTrigHaOpen) : (haGreen and haClose > tradeTrigHaOpen))
-        _reason := "HA flip (early)"
-    if _reason == "" and useTimeStop and bar_index == tradeEntryBar + timeStopBars and tradeMaxFav < timeStopMinR * tradeR
-        _reason := "Time stop"
-    if _reason == "" and useAdxExit and nz(waveAdx) >= adxExitLevel
+    if useFollowExit and not tradeFollowed and bar_index >= tradeWeaponBar + followWindow
+        _reason := "No follow-up"
+    if _reason == "" and useAdxExit and adxV >= adxExitLevel
         _reason := "ADX " + str.tostring(adxExitLevel, "#")
-    if _reason == "" and useReversalExit and bar_index > tradeEntryBar and (_long ? bearEngulf : bullEngulf)
-        _reason := "Reversal candle"
     if _reason != ""
         pendingExitReason := _reason
         strategy.close(_long ? "BUY" : "SELL", comment = _reason)
@@ -1078,62 +1002,79 @@ flatAndAllowed =
      isFlat and
      isFlat[1] and
      fullSLCount < maxFullSL and
-     dailyEntryCount < maxEntriesPerDay
+     dailyEntryCount < maxEntriesPerDay and
+     (not useLossStop or consecLosses < maxConsecLosses)
 cooldownOk = not useCooldown or na(lastTradeEndBar) or bar_index - lastTradeEndBar >= cooldownBars
-if barstate.isconfirmed and flatAndAllowed and cooldownOk and buySetupOk and not sellArmed
-    buyArmed := true
-    buyAlertHigh := high
-    buyAlertLow := low
-    buySlRefPx := buySlRef
-    buyTrigHaOpen := haOpen
-    buyArmBar := bar_index
-    lastScore := buyScore
-    lastScoreText := f_flags(bF1, bF2, bF3, bF4, bF5, bF6, bF7, bF8)
-    strategy.cancel("SELL")
-    if setupAlertsInput and (na(lastSetupAlertBar) or bar_index != lastSetupAlertBar)
-        lastSetupAlertBar := bar_index
-        alert(
-             envTag + "⚠ BUY setup | " + syminfo.ticker +
-                  " | Buy above " + str.tostring(buyAlertHigh, format.mintick) +
-                  " | SL " + str.tostring(buySlRefPx - f_slBuffer(buySlRefPx), format.mintick) +
-                  " | Score " + str.tostring(buyScore) + "/8 (" + lastScoreText + ")",
-             alert.freq_once_per_bar_close
-        )
-if barstate.isconfirmed and flatAndAllowed and cooldownOk and sellSetupOk and not buyArmed
-    sellArmed := true
-    sellAlertHigh := high
-    sellAlertLow := low
-    sellSlRefPx := sellSlRef
-    sellTrigHaOpen := haOpen
-    sellArmBar := bar_index
-    lastScore := sellScore
-    lastScoreText := f_flags(sF1, sF2, sF3, sF4, sF5, sF6, sF7, sF8)
-    strategy.cancel("BUY")
-    if setupAlertsInput and (na(lastSetupAlertBar) or bar_index != lastSetupAlertBar)
-        lastSetupAlertBar := bar_index
-        alert(
-             envTag + "⚠ SELL setup | " + syminfo.ticker +
-                  " | Sell below " + str.tostring(sellAlertLow, format.mintick) +
-                  " | SL " + str.tostring(sellSlRefPx + f_slBuffer(sellSlRefPx), format.mintick) +
-                  " | Score " + str.tostring(sellScore) + "/8 (" + lastScoreText + ")",
-             alert.freq_once_per_bar_close
-        )
+f_setupText() =>
+    "Weapon | ADX " + str.tostring(adxV, "#") + " Ungli | RSI " + str.tostring(rsiV, "#") + (useVolume ? " | Vol" : "") + (useTideMacd ? " | 4h MACD" : "")
+if barstate.isconfirmed and flatAndAllowed and cooldownOk and weaponBuy and not sellArmed
+    float _entry = entryStopMode ? high : close
+    float _sl = low - f_slBuffer(low)
+    float _dist = _entry - _sl
+    float _tgt = f_nearestAbove(srHighs, _entry)
+    bool _rrOk = not useRR or (not na(_tgt) and _dist > 0 and (_tgt - _entry) >= minRR * _dist)
+    float _qty = f_orderQty(_dist)
+    if _rrOk and _dist > 0 and _qty >= minTradeQty
+        buyArmed := true
+        buyEntryPx := _entry
+        buySlRefPx := low
+        buyWeaponHigh := high
+        buySrTgt := _tgt
+        buyQty := _qty
+        buyArmBar := bar_index
+        lastScoreText := f_setupText()
+        strategy.cancel("SELL")
+        if setupAlertsInput and (na(lastSetupAlertBar) or bar_index != lastSetupAlertBar)
+            lastSetupAlertBar := bar_index
+            alert(
+                 envTag + "⚠ BUY setup | " + syminfo.ticker +
+                      " | Entry " + str.tostring(buyEntryPx, format.mintick) +
+                      " | SL " + str.tostring(buySlRefPx - f_slBuffer(buySlRefPx), format.mintick) +
+                      " | " + lastScoreText,
+                 alert.freq_once_per_bar_close
+            )
+if barstate.isconfirmed and flatAndAllowed and cooldownOk and weaponSell and not buyArmed
+    float _entry = entryStopMode ? low : close
+    float _sl = high + f_slBuffer(high)
+    float _dist = _sl - _entry
+    float _tgt = f_nearestBelow(srLows, _entry)
+    bool _rrOk = not useRR or (not na(_tgt) and _dist > 0 and (_entry - _tgt) >= minRR * _dist)
+    float _qty = f_orderQty(_dist)
+    if _rrOk and _dist > 0 and _qty >= minTradeQty
+        sellArmed := true
+        sellEntryPx := _entry
+        sellSlRefPx := high
+        sellWeaponLow := low
+        sellSrTgt := _tgt
+        sellQty := _qty
+        sellArmBar := bar_index
+        lastScoreText := f_setupText()
+        strategy.cancel("BUY")
+        if setupAlertsInput and (na(lastSetupAlertBar) or bar_index != lastSetupAlertBar)
+            lastSetupAlertBar := bar_index
+            alert(
+                 envTag + "⚠ SELL setup | " + syminfo.ticker +
+                      " | Entry " + str.tostring(sellEntryPx, format.mintick) +
+                      " | SL " + str.tostring(sellSlRefPx + f_slBuffer(sellSlRefPx), format.mintick) +
+                      " | " + lastScoreText,
+                 alert.freq_once_per_bar_close
+            )
 //====================================================================
 // STOP-ENTRY ORDERS (re-submitted while armed and flat)
 //====================================================================
-if sellArmed and isFlat and not qtyBelowMin
+if sellArmed and isFlat and sellQty >= minTradeQty
     strategy.entry(
          "SELL",
          strategy.short,
-         qty = tradeQuantity,
-         stop = sellAlertLow
+         qty = sellQty,
+         stop = entryStopMode ? sellEntryPx : na
     )
-if buyArmed and isFlat and not qtyBelowMin
+if buyArmed and isFlat and buyQty >= minTradeQty
     strategy.entry(
          "BUY",
          strategy.long,
-         qty = tradeQuantity,
-         stop = buyAlertHigh
+         qty = buyQty,
+         stop = entryStopMode ? buyEntryPx : na
     )
 //====================================================================
 // CLOSED LEGS (exit labels, alerts, daily P&L)
@@ -1149,7 +1090,7 @@ if strategy.closedtrades > previousClosedTradesCount
         // stop price is the stop.
         legReason =
              asMode
-             ? ((not na(pendingExitReason) and math.abs(legExitPrice - tradeSL) > 2 * syminfo.mintick) ? pendingExitReason : "SL")
+             ? ((not na(pendingExitReason) and math.abs(legExitPrice - tradeSL) > 2 * syminfo.mintick) ? pendingExitReason : ((useSrExit and not na(tradeSrTarget) and math.abs(legExitPrice - tradeSrTarget) <= 2 * syminfo.mintick) ? "S/R" : "SL"))
              : ""
         legIsStop =
              asMode
@@ -1302,6 +1243,7 @@ if slMoveNeeded and not isFlat
 if tradeDir != 0 and isFlat and not tradeJustOpened
     f_drawTradeEnd()
     lastTradeEndBar := bar_index
+    consecLosses := tradeProfit < 0 ? consecLosses + 1 : 0
     if tradeProfit < 0
         fullSLCount += 1
     if not na(tradeEntryLine)
@@ -1348,17 +1290,8 @@ pBbUp = plot(showBands ? bbUp : na, "BB upper (chart TF)", color = color.new(col
 pBbLo = plot(showBands ? bbLo : na, "BB lower (chart TF)", color = color.new(color.blue, 0), linewidth = 1)
 plot(showBands ? bbMid : na, "BB basis (chart TF)", color = color.new(color.orange, 0), linewidth = 1)
 fill(pBbUp, pBbLo, color = color.new(color.blue, 94), title = "BB fill")
-// Optional higher-timeframe bands (display only; they step with each higher-timeframe candle)
-f_bbHtf() =>
-    [m, u, l] = ta.bb(close, bbLength, bbMult)
-    [u, l]
-[waveBbUp, waveBbLo] = request.security(syminfo.tickerid, waveTfInput, f_bbHtf())
-[tideBbUp, tideBbLo] = request.security(syminfo.tickerid, tideTfInput, f_bbHtf())
-plot(showWaveBands ? waveBbUp : na, "Wave BB upper (1h)", color = color.new(color.purple, 0), linewidth = 1, style = plot.style_stepline)
-plot(showWaveBands ? waveBbLo : na, "Wave BB lower (1h)", color = color.new(color.purple, 0), linewidth = 1, style = plot.style_stepline)
-plot(showTideBands ? tideBbUp : na, "Tide BB upper (4h)", color = color.new(color.red, 0), linewidth = 1, style = plot.style_stepline)
-plot(showTideBands ? tideBbLo : na, "Tide BB lower (4h)", color = color.new(color.red, 0), linewidth = 1, style = plot.style_stepline)
-plot(showEma50 ? ema50 : na, "EMA 50", color = color.new(color.blue, 30), linewidth = 2)
+plotshape(showWeapon and weaponBuy, "Weapon BUY", shape.triangleup, location.belowbar, color.green, size = size.tiny)
+plotshape(showWeapon and weaponSell, "Weapon SELL", shape.triangledown, location.abovebar, color.red, size = size.tiny)
 //====================================================================
 // INFORMATION TABLE
 //====================================================================
@@ -1405,6 +1338,8 @@ if barstate.islast and showSummaryTable
     statusText =
          fullSLCount >= maxFullSL
          ? "STOPPED"
+         : useLossStop and consecLosses >= maxConsecLosses
+         ? "PAUSED (" + str.tostring(consecLosses) + " losses in a row)"
          : qtyBelowMin
          ? "QTY BELOW MIN - NO TRADES"
          : not isFlat
@@ -1412,7 +1347,7 @@ if barstate.islast and showSummaryTable
          : sellArmed or buyArmed
          ? "ARMED"
          : not timeframeOk
-         ? "NOT ACTIVE - view the 15-minute chart"
+         ? "NOT ACTIVE - use 15m or higher"
          : "WATCHING"
     statusColor =
          fullSLCount >= maxFullSL
@@ -1467,7 +1402,7 @@ if barstate.islast and showSummaryTable
     table.cell(
          infoTable, 1, 8,
          asMode
-         ? "AS: HA flip / " + str.tostring(timeStopBars) + "-candle / ADX " + str.tostring(adxExitLevel, "#") + " / reversal"
+         ? "AS: no follow-up " + str.tostring(followWindow) + " candles / ADX " + str.tostring(adxExitLevel, "#") + " / S/R"
          : str.tostring(target1R, "#.#") + " / " + str.tostring(target2R, "#.#") + " / " + str.tostring(target3R, "#.#"),
          text_size = tableTextSize, text_halign = text.align_left
     )
@@ -1488,21 +1423,19 @@ if barstate.islast and showSummaryTable
          text_size = tableTextSize, text_halign = text.align_left
     )
 
-    tideText = tideUpCh ? "UP: upper band challenged" : tideDnCh ? "DOWN: lower band challenged" : "No band challenge"
-    waveText =
-         (waveUpCh ? "Upper challenged" : waveDnCh ? "Lower challenged" : waveBkp ? "BKP" : waveBkt ? "BKT" : "None") +
-         " | ADX " + str.tostring(nz(waveAdx), "#") + (waveUngli ? " Ungli" : "")
-    table.cell(infoTable, 0, 11, "Tide " + tideTfInput + " | Wave " + waveTfInput, bgcolor = labelBg, text_size = tableTextSize, text_halign = text.align_left)
+    tideText = useTideMacd ? (tideUp ? "4h MACD slope UP" : tideDn ? "4h MACD slope DOWN" : "4h MACD flat") : "Tide filter off"
+    adxText = "ADX " + str.tostring(nz(adxV), "#") + (ungli ? " Ungli" : "") + " | RSI " + str.tostring(nz(rsiV), "#") + (diP > diM ? " | +DI" : " | -DI")
+    table.cell(infoTable, 0, 11, "Now", bgcolor = labelBg, text_size = tableTextSize, text_halign = text.align_left)
     table.cell(
          infoTable, 1, 11,
-         tideText + "  |  " + waveText,
-         bgcolor = (tideUpCh or tideDnCh) ? color.new(color.green, 80) : na,
+         adxText + "  |  " + tideText,
+         bgcolor = ungli ? color.new(color.green, 80) : na,
          text_size = tableTextSize, text_halign = text.align_left
     )
 
-    table.cell(infoTable, 0, 12, "Confluence (last setup)", bgcolor = labelBg, text_size = tableTextSize, text_halign = text.align_left)
+    table.cell(infoTable, 0, 12, "Last setup", bgcolor = labelBg, text_size = tableTextSize, text_halign = text.align_left)
     table.cell(
          infoTable, 1, 12,
-         na(lastScore) ? "-" : str.tostring(lastScore) + " / 8: " + lastScoreText,
+         lastScoreText,
          text_size = tableTextSize, text_halign = text.align_left
     )
