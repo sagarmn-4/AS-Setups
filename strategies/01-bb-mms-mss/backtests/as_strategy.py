@@ -146,5 +146,5 @@ def section(exit_mode, tgt, tdesc, minconf, qty, coin, t2lock="entry"):
 <ol><li>Pick the market and the dates on the left, then press Run backtest.</li>
 <li>Read the net result <i>after fees</i>, not before. Fees are large here: about 24 USD per trade at 0.3 BTC.</li>
 <li>Check the month-by-month table and the drawdown: a good total can hide one lucky month.</li>
-<li>So far the evidence is BTC only. Score 4 with 1R / 2R / 3R targets was positive in the three periods tested; ETH and SOL lost money.</li></ol>
+<li>So far the evidence is BTC only. Score 5 with 1R / 2R / 3R targets was positive in the three periods tested (about 20 trades a year); the other scores lost in at least one period. ETH and SOL are not re-tested yet.</li></ol>
 </div></details>"""

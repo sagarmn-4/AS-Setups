@@ -33,8 +33,11 @@ P = dict(bbLen=20, bbMult=2.0, tideLb=6, waveLb=6, bkLb=3, failWin=5, minConf=3,
 def sma(x, n):
     out = np.full(len(x), np.nan)
     if len(x) >= n:
-        c = np.cumsum(np.insert(x, 0, 0.0))
-        out[n - 1:] = (c[n:] - c[:-n]) / n
+        if np.isnan(x).any():          # a window that holds a NaN gives NaN (Pine), the cumulative sum would poison everything after it
+            out[n - 1:] = np.lib.stride_tricks.sliding_window_view(x, n).mean(axis=1)
+        else:
+            c = np.cumsum(np.insert(x, 0, 0.0))
+            out[n - 1:] = (c[n:] - c[:-n]) / n
     return out
 
 
