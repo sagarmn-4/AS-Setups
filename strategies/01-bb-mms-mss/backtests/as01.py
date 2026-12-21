@@ -26,7 +26,7 @@ P = dict(bbLen=20, bbMult=2.0, tideLb=6, waveLb=6, bkLb=3, failWin=5, minConf=3,
          emaLen=50, stochLen=5, stochSm=3, fibMax=61.8, pivLen=5, adxLen=14, ungli=12, slBufPct=0.12,
          haExit=True, timeStop=True, tsBars=4, tsMinR=0.5, adxExit=True, adxLevel=60, revExit=True,
          maxEntries=10, maxSL=10, qty=0.3, tide=14400, wave=3600, stopFrom=1,
-         takerPct=0.05, gstPct=18.0, mode="AS", rT=(1.0, 2.0, 3.0), rPct=(25.0, 25.0), slToEntry=True)
+         takerPct=0.05, gstPct=18.0, mode="AS", rT=(1.0, 2.0, 3.0), rPct=(25.0, 25.0), slToEntry=True, t2Lock=0.0)
 
 
 # ---------- indicators (Pine definitions) ----------
@@ -194,7 +194,7 @@ def r_legs(pos, p, o, h, l, i):
     stop moved to the entry after T2 (takes effect one candle later). Returns (average exit price, reason) when the trade is done."""
     d, plan, R = pos["dir"], pos["plan"], pos["R"]
     if pos["move_from"] is not None and i >= pos["move_from"]:
-        pos["sl"] = plan
+        pos["sl"] = plan + d * R * p["t2Lock"]      # t2Lock 0 = entry (default), 1 = T1 level
     tg = [plan + d * p["pts"]] if p.get("pts") else [plan + d * R * m for m in p["rT"]]
     nt = len(tg)
     pct = p["rPct"]
@@ -235,7 +235,7 @@ def r_legs(pos, p, o, h, l, i):
     if pos["rem"] <= 1e-9:
         label = "/".join("T%d" % k for k in pos["hit"]) or "SL"
         if stopped:
-            label = (label + " + " if pos["hit"] else "") + ("SL (entry)" if abs(stop - plan) < 1e-9 else "SL")
+            label = (label + " + " if pos["hit"] else "") + ("SL (entry)" if abs(stop - plan) < 1e-9 else ("SL (T1)" if abs(stop - (plan + d * R)) < 1e-6 else "SL"))
         return (pos["got"], label)
     return None
 

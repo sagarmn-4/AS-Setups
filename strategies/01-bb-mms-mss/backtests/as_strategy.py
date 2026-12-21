@@ -56,14 +56,14 @@ def _entry_svg(side):
 </svg>"""
 
 
-def _r_svg(side):
+def _r_svg(side, lock=False):
     buy = side == "BUY"
     m = (lambda y: y) if buy else (lambda y: 350 - y)
     dy = -9 if buy else 15
-    cols = [(20, "SL", "Stop hit first", "Full loss, -1R"), (240, "T1 + SL", "T1 hit, then stop", "Small loss"), (460, "T1/T2 + SL (entry)", "T1, T2 hit, stop moved", "Win")]
-    paths = ["M70 230 L90 255 L110 285", "M70 230 L90 175 L110 215 L130 285", "M70 230 L85 175 L110 120 L140 230"]
+    cols = [(20, "SL", "Stop hit first", "Full loss, -1R"), (240, "T1 + SL", "T1 hit, then stop", "Small loss"), (460, "T1/T2 + SL (T1)" if lock else "T1/T2 + SL (entry)", "T1, T2 hit, stop moved", "Win, +1R kept" if lock else "Win")]
+    paths = ["M70 230 L90 255 L110 285", "M70 230 L90 175 L110 215 L130 285", "M70 230 L85 175 L110 120 L140 175" if lock else "M70 230 L85 175 L110 120 L140 230"]
     dots = [[(110, 285, "#E24B4A", "100% out", 120)], [(90, 175, "#639922", "25% out", 100), (130, 285, "#E24B4A", "75% out", 138)],
-            [(85, 175, "#639922", "25% out", 96), (110, 120, "#639922", "25% out", 120), (140, 230, "#BA7517", "50% out", 148)]]
+            [(85, 175, "#639922", "25% out", 96), (110, 120, "#639922", "25% out", 120), (140, 175 if lock else 230, "#BA7517", "50% out", 148)]]
 
     def mp(d):
         out = []
@@ -85,20 +85,21 @@ def _r_svg(side):
             o.append(f'<line x1="48" y1="{m(y)}" x2="196" y2="{m(y)}" stroke="{c}"{dash}/><text x="0" y="{m(y) + 4}">{lab}</text>')
         o.append(f'<path d="{mp(paths[i])}" fill="none" stroke="#333" stroke-width="2"/>')
         for cx, cy, c, lab, tx in dots[i]:
-            o.append(f'<circle cx="{cx}" cy="{m(cy)}" r="4" fill="{c}"/><text x="{tx}" y="{m(cy) + dy}">{lab}</text>')
+            o.append(f'<circle cx="{cx}" cy="{m(cy)}" r="4" fill="{c}"/><text x="{tx}" y="{m(cy) + (-dy + (4 if buy else -4) if (lock and i == 2 and cx == 140) else dy)}">{lab}</text>')
         if i == 2:
-            o.append(f'<line x1="186" y1="{m(280)}" x2="186" y2="{m(238)}" stroke="#E24B4A" stroke-width="1.5" marker-end="url(#a{side})"/><text x="176" y="{m(262) + 4}" text-anchor="end">stop moves to entry</text>')
+            o.append(f'<line x1="186" y1="{m(280)}" x2="186" y2="{m(183 if lock else 238)}" stroke="#E24B4A" stroke-width="1.5" marker-end="url(#a{side})"/><text x="176" y="{m(262) + 4}" text-anchor="end">stop moves to {"T1" if lock else "entry"}</text>')
         o.append(f'<text x="0" y="325" font-size="14" font-weight="600" fill="#111">{r}</text></g>')
     o.append("</svg>")
     return "\n".join(o)
 
 
-def section(exit_mode, tgt, tdesc, minconf, qty, coin):
+def section(exit_mode, tgt, tdesc, minconf, qty, coin, t2lock="entry"):
     if exit_mode == "r":
         if tgt == "123":
             ex = ("<p>Three targets, measured in R (R = distance from entry to the stop): <b>1R, 2R and 3R</b>. "
-                  "Sell 25% at 1R, 25% at 2R and the last 50% at 3R. After 2R is hit the stop on the rest moves to the entry price (breakeven).</p>")
-            pic = f'<div class="scols"><div><h3>Buy (long)</h3>{_r_svg("BUY")}</div><div><h3>Sell (short)</h3>{_r_svg("SELL")}</div></div>'
+                  "Sell 25% at 1R, 25% at 2R and the last 50% at 3R. After 2R is hit the stop on the rest moves to "
+                  + ("the T1 level, so at least +1R of that half is kept." if t2lock == "t1" else "the entry price (breakeven).") + "</p>")
+            pic = f'<div class="scols"><div><h3>Buy (long)</h3>{_r_svg("BUY", t2lock == "t1")}</div><div><h3>Sell (short)</h3>{_r_svg("SELL", t2lock == "t1")}</div></div>'
         elif tgt == "12":
             ex = "<p>Two targets: <b>1R and 2R</b>, half the position at each. After 1R the stop on the rest does not move; after 2R everything is out.</p>"
             pic = ""

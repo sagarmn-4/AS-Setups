@@ -106,6 +106,11 @@ def build(cfg):
             p.update(pts=pts, rT=(1.0,), rPct=()); tdesc = f"Fixed target: {pts:g} points from the entry (whole position)"
         else:
             raise ValueError("unknown target choice")
+    t2lock = str(cfg.get("t2lock") or "entry")
+    if exit_mode == "r" and tgt == "123" and t2lock == "t1":
+        p.update(t2Lock=1.0); tdesc = tdesc.replace("stop to entry after 2R", "stop to T1 (+1R) after 2R")
+    else:
+        t2lock = "entry"
     d = engine.candles(sym, "15")
     x = _prepared(sym, p)
     trades, _, _ = A.run(d, p, s, e, x)
@@ -183,12 +188,19 @@ def build(cfg):
     for t in tr:
         ref = tv.get(t["t_in"])
         ok = ref and abs(ref[1] - t["pnl"]) < 1
-        pts = (t["exit"] - t["fill"]) * (1 if t["side"] == "BUY" else -1)
+        sg = 1 if t["side"] == "BUY" else -1
+        pts = (t["exit"] - t["fill"]) * sg
+        rr = abs(t["fill"] - t["sl"]) or 1.0
+        bi, bo = t["bar_in"], t["bar_out"]
+        best = max(0.0, (max(x["h"][bi:bo + 1]) - t["fill"]) if sg == 1 else (t["fill"] - min(x["l"][bi:bo + 1])))
+        worst = max(0.0, (t["fill"] - min(x["l"][bi + 1:bo + 1])) if sg == 1 else (max(x["h"][bi + 1:bo + 1]) - t["fill"])) if bo > bi else 0.0
+        t["best"], t["worst"] = best, worst
         tvcells = (f'<td>{M(ref[1], 2, True) if ref else "-"}</td><td class="{"good" if ok else "bad"}">{"✓" if ok else "✗"}</td>') if base else ""
         rows += (f'<tr id="tr{t["no"]}" data-no="{t["no"]}"{lk(t)}><td>{t["no"]}</td><td class="{"good" if t["side"] == "BUY" else "bad"}">{t["side"]}</td>'
                  f'<td data-v="{t["t_in"]}">{ist(t["t_in"]).strftime("%d %b %H:%M")}</td><td data-v="{t["t_out"]}">{ist(t["t_out"]).strftime("%d %b %H:%M")}</td>'
                  f'<td>{t["fill"]:,.{pd}f}</td><td>{t["sl"]:,.{pd}f}</td><td>{t["exit"]:,.{pd}f}</td>'
-                 f'<td class="{cls(pts)}" data-v="{pts:.4f}">{pts:+,.{pd}f}</td><td>{html.escape(t["why"])}</td>'
+                 f'<td class="{cls(pts)}" data-v="{pts:.4f}">{pts:+,.{pd}f}</td>'
+                 f'<td class="good" data-v="{best:.4f}">{best:,.{pd}f} <small>{best / rr:.2f}R</small></td><td class="bad" data-v="{worst:.4f}">{worst:,.{pd}f} <small>{worst / rr:.2f}R</small></td><td>{html.escape(t["why"])}</td>'
                  f'<td data-v="{t["score"]}">{t["score"]}/8 <small>{t["flags"]}</small></td><td class="{cls(t["pnl"])}">{M(t["pnl"], 2, True)}</td>{tvcells}</tr>')
 
     def mini(t):
@@ -260,18 +272,19 @@ def build(cfg):
 <div class="tile"><label>Profit factor</label><b>{pf:.3f}</b>{tvnote("TradingView: 1.399")}</div>
 <div class="tile"><label>Max drawdown, closed trades</label><b>{M(dd, 2, False, True)}</b>{tvnote("TradingView " + M(357.45, 2, False, True) + ", counts open trades too")}</div>
 </div>
-{S.section(exit_mode, tgt, tdesc, minconf, qty, sym[:-3])}
+{S.section(exit_mode, tgt, tdesc, minconf, qty, sym[:-3], t2lock)}
 <h2>Cumulative P&amp;L</h2>
 <div class="legend muted"><span style="color:var(--blue)">━ no fees{" (as TradingView)" if base else ""}</span>{'<span style="color:var(--tv)">○ TradingView</span>' if base else ""}<span class="bad">┅ after {B["name"]} fees{" and refund" if shark else ""}</span></div>
 {eqsvg}
 {month_html}
-<h2>Trades</h2><div class="tw"><table><tr><th>#</th><th>Side</th><th>Entry</th><th>Exit</th><th>Fill</th><th>Stop</th><th>Exit price</th><th>Points</th><th>Exit reason</th><th>Score and conditions met</th><th>P&amp;L</th>{head_tv}</tr>{rows}</table></div>
+<h2>Trades</h2><div class="tw"><table><tr><th>#</th><th>Side</th><th>Entry</th><th>Exit</th><th>Fill</th><th>Stop</th><th>Exit price</th><th>Points</th><th title="Highest profit the trade showed before it closed">Best move</th><th title="Deepest loss the trade showed before it closed (after the entry candle)">Worst move</th><th>Exit reason</th><th>Score and conditions met</th><th>P&amp;L</th>{head_tv}</tr>{rows}</table></div>
 <h2>Each trade: entry, stop-loss and exit{f" (last {MAX_CARDS} of {len(tr)})" if len(tr) > MAX_CARDS else ""}</h2>
 <div class="muted">Orange line: entry, red line: stop-loss, dot: exit. Blue lines: Bollinger bands, orange curve: middle band.</div><div class="grid" style="margin-top:8px">{cards}</div>
 <h2>Notes</h2><ul>
 <li>TradingView's tester charges no fees. Here every order is a taker order: the entry is a stop order, and the exits are the stop or a market close. Fee: {B["taker"]}% plus 18% GST on each side.</li>
 {f"<li>Shark refunds the commission (not the GST), up to ₹{REFUND_CAP_INR:,.0f} a month, when the month's realised profit is positive. Here a month counts as profitable when it is positive after fees (the cautious reading; Shark's page does not say). Months are Indian calendar months by exit date, converted at ₹{USD_INR:g} per USD (also the rate used by the USD / INR switch); months at the edges of the chosen period are partial.</li>" if shark else "<li>Delta's Scalper Offer waives the closing fee on trades closed within 30 minutes (the figure shown beside the fee tile).</li>"}
-<li>Exit reasons: "HA flip" Heikin Ashi colour change, "Reversal candle" opposite engulfing, "Time stop" 4 candles with under 0.5R, "SL" the stop-loss.</li></ul></div>"""
+<li>Best move / worst move: the most the price went in favour of, and against, the trade between the fill and the exit, in points and in R (R = distance from entry to the stop). The entry candle is left out of the worst move.</li>
+<li>Exit reasons: "HA flip" Heikin Ashi colour change, "Reversal candle" opposite engulfing, "Time stop" 4 candles with under 0.5R, "SL" the stop-loss, "SL (entry)" / "SL (T1)" the stop after it was moved to the entry / to the T1 level.</li></ul></div>"""
     return dict(html=doc, n=len(tr), net=float(net), netAfterFees=float(net - fees + refund), refund=float(refund), broker=broker, matched=int(matched) if base else None,
                 trades=[dict(no=t["no"], side=t["side"], entry=ist(t["t_in"]).strftime("%Y-%m-%d %H:%M"), exit=ist(t["t_out"]).strftime("%Y-%m-%d %H:%M"),
                              fill=float(round(t["fill"], 1)), stop=float(round(t["sl"], 1)), exitPrice=float(round(t["exit"], 1)), why=t["why"],
