@@ -106,7 +106,7 @@ def build(cfg):
             p.update(pts=pts, rT=(1.0,), rPct=()); tdesc = f"Fixed target: {pts:g} points from the entry (whole position)"
         else:
             raise ValueError("unknown target choice")
-    t2lock = str(cfg.get("t2lock") or "entry")
+    t2lock = str(cfg.get("t2lock") or "t1")
     if exit_mode == "r" and tgt == "123" and t2lock == "t1":
         p.update(t2Lock=1.0); tdesc = tdesc.replace("stop to entry after 2R", "stop to T1 (+1R) after 2R")
     else:
