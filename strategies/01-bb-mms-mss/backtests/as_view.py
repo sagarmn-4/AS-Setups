@@ -25,12 +25,12 @@ USD_INR = 85.0
 
 STYLE = """
 .asv{--tv:#e0902b}
-.asv .banner{padding:12px 16px;border-radius:10px;margin:14px 0;background:var(--card);border-left:5px solid var(--good)}
+.asv .banner{padding:12px 16px;border-radius:10px;margin:0 0 14px;background:var(--pos-bg,#ecfdf3);border:1px solid #a7e3bd;border-left:5px solid var(--good)}
 .asv .banner.warn{border-left-color:var(--bad)}
 .asv .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
-.asv .tile{background:var(--card);border-radius:10px;padding:12px}
+.asv .tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
 .asv .tile label{display:block;font-size:12px;color:var(--muted)}
-.asv .tile b{font-size:22px;font-weight:500;font-variant-numeric:tabular-nums}
+.asv .tile b{font-size:22px;font-weight:650;font-family:'Roboto Mono',Consolas,monospace;font-variant-numeric:tabular-nums slashed-zero}
 .asv h2{font-size:16px;font-weight:500;margin:24px 0 8px}
 .asv table{font-size:13px}
 .asv th{color:var(--muted);font-size:12px}
@@ -40,7 +40,7 @@ STYLE = """
 .asv .chart text{font-size:11px;fill:var(--muted)}
 .asv .legend span{margin-right:16px}
 .asv .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(430px,100%),1fr));gap:12px}
-.asv .cardx{background:var(--card);border-radius:10px;padding:10px}
+.asv .cardx{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px}
 .asv .ch{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline;margin-bottom:4px}
 .asv .mini{height:auto;width:100%;background:none}
 .asv small{color:var(--muted)}
@@ -142,9 +142,9 @@ def build(cfg):
         ok = ref and abs(ref[1] - t["pnl"]) < 1
         tvcells = (f'<td>{"%+.2f" % ref[1] if ref else "-"}</td><td class="{"good" if ok else "bad"}">{"✓" if ok else "✗"}</td>') if base else ""
         rows += (f'<tr><td>{t["no"]}</td><td class="{"good" if t["side"] == "BUY" else "bad"}">{t["side"]}</td>'
-                 f'<td>{ist(t["t_in"]).strftime("%d %b %H:%M")}</td><td>{ist(t["t_out"]).strftime("%d %b %H:%M")}</td>'
+                 f'<td data-v="{t["t_in"]}">{ist(t["t_in"]).strftime("%d %b %H:%M")}</td><td data-v="{t["t_out"]}">{ist(t["t_out"]).strftime("%d %b %H:%M")}</td>'
                  f'<td>{t["fill"]:,.1f}</td><td>{t["sl"]:,.1f}</td><td>{t["exit"]:,.1f}</td><td>{html.escape(t["why"])}</td>'
-                 f'<td>{t["score"]}/8 <small>{t["flags"]}</small></td><td class="{cls(t["pnl"])}">{t["pnl"]:+.2f}</td>{tvcells}</tr>')
+                 f'<td data-v="{t["score"]}">{t["score"]}/8 <small>{t["flags"]}</small></td><td class="{cls(t["pnl"])}">{t["pnl"]:+.2f}</td>{tvcells}</tr>')
 
     def mini(t):
         a, b = max(0, t["bar_in"] - 26), min(x["n"] - 1, t["bar_out"] + 8)
@@ -212,7 +212,7 @@ def build(cfg):
 <div class="tile"><label>Max drawdown, closed trades</label><b>{dd:,.2f} USD</b>{tvnote("TradingView 357.45 USD, counts open trades too")}</div>
 </div>
 <h2>Cumulative P&amp;L</h2>
-<div class="legend muted"><span style="color:var(--blue)">━ no fees{" (as TradingView)" if base else ""}</span>{'<span style="color:var(--tv)">○ TradingView</span>' if base else ""}<span class="bad">┅ after Delta fees</span></div>
+<div class="legend muted"><span style="color:var(--blue)">━ no fees{" (as TradingView)" if base else ""}</span>{'<span style="color:var(--tv)">○ TradingView</span>' if base else ""}<span class="bad">┅ after {B["name"]} fees{" and refund" if shark else ""}</span></div>
 {eqsvg}
 {month_html}
 <h2>Trades</h2><div class="tw"><table><tr><th>#</th><th>Side</th><th>Entry</th><th>Exit</th><th>Fill</th><th>Stop</th><th>Exit price</th><th>Exit reason</th><th>Score and conditions met</th><th>P&amp;L</th>{head_tv}</tr>{rows}</table></div>
