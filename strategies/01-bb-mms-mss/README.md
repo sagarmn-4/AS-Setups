@@ -59,4 +59,4 @@ Order: a stop order at the trigger candle's high (long) or low (short), like SN 
 
 ## Status
 
-Pine script written (`pine/AS 01 BB MMS-MSS.pine`) and compiling on TradingView, alerts only. Backtests on BTC/ETH not started.
+Pine script written (`pine/AS 01 BB MMS-MSS.pine`) and compiling on TradingView, alerts only. The Python backtest reproduces TradingView's trades exactly (21 of 21, 1 Sep to 21 Dec 2026); see [backtests](backtests/). Longer periods and ETH/SOL still to do. Note: the TradingView chart ran with minimum confluence score 2, the default here is 3.

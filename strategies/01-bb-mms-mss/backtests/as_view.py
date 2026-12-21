@@ -1,0 +1,183 @@
+"""AS Setups view: runs AS 01 for a market and period and returns an HTML block (used by the strategy lab page
+and by report.py). Next to TradingView's own list when the setup is the one that was checked against it."""
+import html
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "backtest_app"))
+import as01 as A  # noqa: E402
+import engine  # noqa: E402
+
+CAP = 1176.0
+SCALP_MIN = 30          # Delta Scalper Offer: no closing fee when closed within 30 minutes
+MAX_CARDS = 40
+MARKETS = ("BTCUSD", "ETHUSD", "SOLUSD")
+BASELINE = dict(symbol="BTCUSD", start="2026-09-01", end="2026-12-21", qty=0.3, minConf=2)   # what TradingView was compared on
+_prep = {}
+
+STYLE = """
+.asv{--tv:#e0902b}
+.asv .banner{padding:12px 16px;border-radius:10px;margin:14px 0;background:var(--card);border-left:5px solid var(--good)}
+.asv .banner.warn{border-left-color:var(--bad)}
+.asv .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.asv .tile{background:var(--card);border-radius:10px;padding:12px}
+.asv .tile label{display:block;font-size:12px;color:var(--muted)}
+.asv .tile b{font-size:22px;font-weight:500;font-variant-numeric:tabular-nums}
+.asv h2{font-size:16px;font-weight:500;margin:24px 0 8px}
+.asv table{font-size:13px}
+.asv th{color:var(--muted);font-size:12px}
+.asv td:nth-child(2),.asv th:nth-child(2),.asv td:nth-child(8),.asv td:nth-child(9),.asv th:nth-child(8),.asv th:nth-child(9){text-align:left}
+.asv .tw{overflow-x:auto}
+.asv .chart{height:auto;width:100%;background:var(--card);border-radius:10px}
+.asv .chart text{font-size:11px;fill:var(--muted)}
+.asv .legend span{margin-right:16px}
+.asv .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(430px,100%),1fr));gap:12px}
+.asv .cardx{background:var(--card);border-radius:10px;padding:10px}
+.asv .ch{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline;margin-bottom:4px}
+.asv .mini{height:auto;width:100%;background:none}
+.asv small{color:var(--muted)}
+"""
+
+
+def _prepared(sym, p):
+    if sym not in _prep:
+        _prep[sym] = A.prepare(engine.candles(sym, "15"), p)
+    return _prep[sym]
+
+
+def build(cfg):
+    sym = cfg.get("symbol", "BTCUSD")
+    if sym not in MARKETS:
+        raise ValueError("market must be BTCUSD, ETHUSD or SOLUSD")
+    try:
+        qty = float(cfg.get("qty", 0.3))
+        minconf = int(cfg.get("minConf", 2))
+        s = A.ts_of(str(cfg.get("start") or BASELINE["start"]))
+        e = A.ts_of(str(cfg.get("end") or BASELINE["end"])) + 86400      # end date included
+    except (TypeError, ValueError) as ex:
+        raise ValueError(f"bad setting: {ex}")
+    if qty <= 0 or not 0 <= minconf <= 8 or e <= s:
+        raise ValueError("quantity must be above 0, score 0 to 8, end after start")
+    p = dict(A.P, qty=qty, minConf=minconf)
+    d = engine.candles(sym, "15")
+    x = _prepared(sym, p)
+    trades, _, _ = A.run(d, p, s, e, x)
+    tr = [t for t in trades if s <= t["t_in"] < e]
+    if not tr:
+        return dict(html=f'<style>{STYLE}</style><div class="asv"><p class="muted">No trades in this period.</p></div>', n=0)
+    base = (sym == BASELINE["symbol"] and abs(qty - BASELINE["qty"]) < 1e-9 and minconf == BASELINE["minConf"]
+            and str(cfg.get("start") or "") == BASELINE["start"] and str(cfg.get("end") or "") == BASELINE["end"])
+    tv = {A.tv_ts(a): (no, pnl) for no, _, a, _, pnl, _ in A.TV} if base else {}
+    rate = p["takerPct"] / 100 * (1 + p["gstPct"] / 100)
+    for k, t in enumerate(tr, 1):
+        t["no"] = k
+        dur = (t["t_out"] - t["t_in"]) / 60
+        t["fee_scalp"] = (t["fill"] * qty + (0 if dur <= SCALP_MIN else t["exit"] * qty)) * rate
+    pnl = np.array([t["pnl"] for t in tr])
+    eq = CAP + np.cumsum(pnl)
+    dd = float(np.max(np.maximum.accumulate(np.r_[CAP, eq])[1:] - eq))
+    wins, loss = pnl[pnl > 0].sum(), -pnl[pnl < 0].sum()
+    fees, fees_s = sum(t["fee"] for t in tr), sum(t["fee_scalp"] for t in tr)
+    net = float(pnl.sum())
+    nwin = int((pnl > 0).sum())
+    pf = wins / loss if loss else float("inf")
+    matched = sum(1 for t in tr if t["t_in"] in tv and abs(tv[t["t_in"]][1] - t["pnl"]) < 1)
+    cls = lambda v: "good" if v > 0 else "bad"
+    ist = lambda ts: A.ist(ts)
+    # ---- equity chart ----
+    W, H, pad = 900, 240, 36
+    cum = np.r_[0, np.cumsum(pnl)]
+    net_fee = np.r_[0, np.cumsum([t["pnl"] - t["fee"] for t in tr])]
+    tvc = np.r_[0, np.cumsum([r[4] for r in A.TV])] if base else None
+    lo, hi = min(cum.min(), net_fee.min(), 0), max(cum.max(), 0, 1e-9)
+    if hi == lo:
+        hi = lo + 1
+    X = lambda i: pad + i * (W - 2 * pad) / max(1, len(cum) - 1)
+    Y = lambda v: H - pad - (v - lo) / (hi - lo) * (H - 2 * pad)
+    poly = lambda arr: " ".join(f"{X(i):.1f},{Y(v):.1f}" for i, v in enumerate(arr))
+    grid = "".join(f'<line x1="{pad}" x2="{W - pad}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" stroke="var(--line)"/><text x="{pad - 6}" y="{Y(v) + 4:.1f}" text-anchor="end">{v:+.0f}</text>'
+                   for v in np.linspace(lo, hi, 6))
+    step = max(1, len(tr) // 8)
+    xl = "".join(f'<text x="{X(i):.1f}" y="{H - 10}" text-anchor="middle">{ist(tr[i - 1]["t_in"]).strftime("%d %b %y")}</text>' for i in range(1, len(cum), step))
+    dots = "".join(f'<circle cx="{X(i):.1f}" cy="{Y(v):.1f}" r="4" fill="none" stroke="var(--tv)" stroke-width="1.5"/>' for i, v in enumerate(tvc)) if base else ""
+    eqsvg = (f'<svg viewBox="0 0 {W} {H}" class="chart">{grid}{xl}<line x1="{pad}" x2="{W - pad}" y1="{Y(0):.1f}" y2="{Y(0):.1f}" stroke="var(--muted)"/>'
+             f'<polyline points="{poly(cum)}" fill="none" stroke="var(--blue)" stroke-width="2.5"/>{dots}'
+             f'<polyline points="{poly(net_fee)}" fill="none" stroke="var(--bad)" stroke-width="2" stroke-dasharray="5 4"/></svg>')
+    # ---- table ----
+    head_tv = "<th>TradingView</th><th></th>" if base else ""
+    rows = ""
+    for t in tr:
+        ref = tv.get(t["t_in"])
+        ok = ref and abs(ref[1] - t["pnl"]) < 1
+        tvcells = (f'<td>{"%+.2f" % ref[1] if ref else "-"}</td><td class="{"good" if ok else "bad"}">{"✓" if ok else "✗"}</td>') if base else ""
+        rows += (f'<tr><td>{t["no"]}</td><td class="{"good" if t["side"] == "BUY" else "bad"}">{t["side"]}</td>'
+                 f'<td>{ist(t["t_in"]).strftime("%d %b %H:%M")}</td><td>{ist(t["t_out"]).strftime("%d %b %H:%M")}</td>'
+                 f'<td>{t["fill"]:,.1f}</td><td>{t["sl"]:,.1f}</td><td>{t["exit"]:,.1f}</td><td>{html.escape(t["why"])}</td>'
+                 f'<td>{t["score"]}/8 <small>{t["flags"]}</small></td><td class="{cls(t["pnl"])}">{t["pnl"]:+.2f}</td>{tvcells}</tr>')
+
+    def mini(t):
+        a, b = max(0, t["bar_in"] - 26), min(x["n"] - 1, t["bar_out"] + 8)
+        idx = range(a, b + 1)
+        vals = [x["h"][i] for i in idx] + [x["l"][i] for i in idx] + [t["sl"], t["plan"]]
+        vals += [x["up"][i] for i in idx if x["up"][i] == x["up"][i]] + [x["lo"][i] for i in idx if x["lo"][i] == x["lo"][i]]
+        py0, py1 = min(vals), max(vals)
+        w, h, pl, pr = 420, 230, 6, 78
+        cw = (w - pl - pr) / (b - a + 1)
+        xx = lambda i: pl + (i - a + 0.5) * cw
+        yy = lambda v: 8 + (py1 - v) / (py1 - py0) * (h - 30)
+        out = [f'<svg viewBox="0 0 {w} {h}" class="mini">']
+        for name, col in (("up", "#8aa4d6"), ("lo", "#8aa4d6"), ("mid", "#e0902b")):
+            pts = " ".join(f"{xx(i):.1f},{yy(x[name][i]):.1f}" for i in idx if x[name][i] == x[name][i])
+            out.append(f'<polyline points="{pts}" fill="none" stroke="{col}" stroke-width="1.2"/>')
+        for i in idx:
+            col = "#0a7d28" if x["c"][i] >= x["o"][i] else "#c22f2f"
+            out.append(f'<line x1="{xx(i):.1f}" x2="{xx(i):.1f}" y1="{yy(x["h"][i]):.1f}" y2="{yy(x["l"][i]):.1f}" stroke="{col}"/>'
+                       f'<rect x="{xx(i) - cw * 0.35:.1f}" y="{yy(max(x["o"][i], x["c"][i])):.1f}" width="{cw * 0.7:.1f}" height="{max(1, abs(yy(x["o"][i]) - yy(x["c"][i]))):.1f}" fill="{col}"/>')
+        x0, x1 = xx(t["bar_in"]), xx(t["bar_out"])
+        for v, col, lab in ((t["plan"], "#e0902b", "Entry"), (t["sl"], "#c22f2f", "SL")):
+            out.append(f'<line x1="{x0 - 8:.1f}" x2="{w - pr + 4}" y1="{yy(v):.1f}" y2="{yy(v):.1f}" stroke="{col}" stroke-width="1.6"/>'
+                       f'<text x="{w - pr + 8}" y="{yy(v) + 4:.1f}" fill="{col}" font-size="11">{lab} {v:,.0f}</text>')
+        win = t["pnl"] > 0
+        out.append(f'<circle cx="{x1:.1f}" cy="{yy(t["exit"]):.1f}" r="5" fill="{"#0a7d28" if win else "#c22f2f"}" stroke="#fff"/>'
+                   f'<text x="{w - pr + 8}" y="{yy(t["exit"]) + (16 if t["side"] == "SELL" else -8):.1f}" fill="{"#0a7d28" if win else "#c22f2f"}" font-size="11">Exit {t["exit"]:,.0f}</text>')
+        out.append(f'<text x="{pl}" y="{h - 6}" font-size="11" fill="#888">{ist(int(x["t"][a])).strftime("%d %b %H:%M")} IST</text></svg>')
+        return "".join(out)
+
+    shown = tr[-MAX_CARDS:]
+    cards = "".join(
+        f'<div class="cardx"><div class="ch"><b>#{t["no"]} {t["side"]}</b> <span class="{cls(t["pnl"])}">{t["pnl"]:+.2f} USD</span>'
+        f'<small>{ist(t["t_in"]).strftime("%d %b %y %H:%M")} · {html.escape(t["why"])} · {t["score"]}/8</small></div>{mini(t)}</div>' for t in shown)
+    banner = ""
+    if base:
+        ok_all = matched == len(A.TV) == len(tr)
+        banner = (f'<div class="banner{"" if ok_all else " warn"}"><b>{matched} of {len(A.TV)} TradingView trades reproduced</b> '
+                  f'with the same entry candle, exit candle and P&amp;L ({len(tr)} trades here).</div>')
+    tvnote = lambda txt: f"<label>{txt}</label>" if base else ""
+    coin = sym[:-3]
+    doc = f"""<style>{STYLE}</style><div class="asv">
+<div class="muted">{coin} · {qty:g} {coin} per trade · 15-minute chart, Delta Exchange India data · {ist(s).strftime("%d %b %Y")} to {ist(e - 86400).strftime("%d %b %Y")} · times in IST · minimum confluence score {minconf} of 8 · starting capital ${CAP:,.0f}</div>
+{banner}
+<div class="tiles">
+<div class="tile"><label>Net P&amp;L, no fees</label><b class="{cls(net)}">{net:+,.2f} USD</b>{tvnote("TradingView: +360.90 USD")}</div>
+<div class="tile"><label>Net after Delta fees</label><b class="{cls(net - fees)}">{net - fees:+,.2f} USD</b><label>fees {fees:,.2f} USD · {net - fees_s:+,.2f} with Scalper Offer</label></div>
+<div class="tile"><label>Trades · winners</label><b>{len(tr)} · {nwin}</b><label>{100 * nwin / len(tr):.1f}% win rate{" (TradingView 33.33%)" if base else ""}</label></div>
+<div class="tile"><label>Profit factor</label><b>{pf:.3f}</b>{tvnote("TradingView: 1.399")}</div>
+<div class="tile"><label>Max drawdown, closed trades</label><b>{dd:,.2f} USD</b>{tvnote("TradingView 357.45 USD, counts open trades too")}</div>
+</div>
+<h2>Cumulative P&amp;L</h2>
+<div class="legend muted"><span style="color:var(--blue)">━ no fees{" (as TradingView)" if base else ""}</span>{'<span style="color:var(--tv)">○ TradingView</span>' if base else ""}<span class="bad">┅ after Delta fees</span></div>
+{eqsvg}
+<h2>Trades</h2><div class="tw"><table><tr><th>#</th><th>Side</th><th>Entry</th><th>Exit</th><th>Fill</th><th>Stop</th><th>Exit price</th><th>Exit reason</th><th>Score and conditions met</th><th>P&amp;L</th>{head_tv}</tr>{rows}</table></div>
+<h2>Each trade: entry, stop-loss and exit{f" (last {MAX_CARDS} of {len(tr)})" if len(tr) > MAX_CARDS else ""}</h2>
+<div class="muted">Orange line: entry, red line: stop-loss, dot: exit. Blue lines: Bollinger bands, orange curve: middle band.</div><div class="grid" style="margin-top:8px">{cards}</div>
+<h2>Notes</h2><ul>
+<li>TradingView's tester charges no fees. Delta's taker fee is 0.05% plus 18% GST on each side; entry (stop order), stop and signal exit are all taker orders. Scalper Offer waives the closing fee on trades closed within 30 minutes.</li>
+<li>Exit reasons: "HA flip" Heikin Ashi colour change, "Reversal candle" opposite engulfing, "Time stop" 4 candles with under 0.5R, "SL" the stop-loss.</li></ul></div>"""
+    return dict(html=doc, n=len(tr), net=float(net), netAfterFees=float(net - fees), matched=int(matched) if base else None,
+                trades=[dict(no=t["no"], side=t["side"], entry=ist(t["t_in"]).strftime("%Y-%m-%d %H:%M"), exit=ist(t["t_out"]).strftime("%Y-%m-%d %H:%M"),
+                             fill=float(round(t["fill"], 1)), stop=float(round(t["sl"], 1)), exitPrice=float(round(t["exit"], 1)), why=t["why"],
+                             score=int(t["score"]), flags=t["flags"], pnl=float(round(t["pnl"], 2)), fee=float(round(t["fee"], 2))) for t in tr])
