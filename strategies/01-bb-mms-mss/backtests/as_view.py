@@ -18,6 +18,10 @@ MAX_CARDS = 40
 MARKETS = ("BTCUSD", "ETHUSD", "SOLUSD")
 BASELINE = dict(symbol="BTCUSD", start="2026-09-01", end="2026-12-21", qty=0.3, minConf=2)   # what TradingView was compared on
 _prep = {}
+# Fee schedules. Every order here is a taker order: the entry is a stop order, the exits are the stop or a market close.
+BROKERS = {"shark": dict(name="Shark", maker=0.016, taker=0.040), "delta": dict(name="Delta", maker=0.02, taker=0.05)}
+REFUND_CAP_INR = 30000.0     # Shark: commission refunded for a profitable month, up to this much per month
+USD_INR = 85.0
 
 STYLE = """
 .asv{--tv:#e0902b}
@@ -72,16 +76,39 @@ def build(cfg):
     base = (sym == BASELINE["symbol"] and abs(qty - BASELINE["qty"]) < 1e-9 and minconf == BASELINE["minConf"]
             and str(cfg.get("start") or "") == BASELINE["start"] and str(cfg.get("end") or "") == BASELINE["end"])
     tv = {A.tv_ts(a): (no, pnl) for no, _, a, _, pnl, _ in A.TV} if base else {}
-    rate = p["takerPct"] / 100 * (1 + p["gstPct"] / 100)
+    broker = str(cfg.get("broker") or "shark").lower()
+    if broker not in BROKERS:
+        raise ValueError("broker must be shark or delta")
+    B = BROKERS[broker]
+    shark = broker == "shark"
+    gst = p["gstPct"] / 100
     for k, t in enumerate(tr, 1):
         t["no"] = k
+        t["comm"] = (t["fill"] + t["exit"]) * qty * B["taker"] / 100          # commission; GST comes on top
+        t["fee"] = t["comm"] * (1 + gst)
         dur = (t["t_out"] - t["t_in"]) / 60
-        t["fee_scalp"] = (t["fill"] * qty + (0 if dur <= SCALP_MIN else t["exit"] * qty)) * rate
+        t["fee_scalp"] = (t["fill"] * qty + (0 if dur <= SCALP_MIN else t["exit"] * qty)) * B["taker"] / 100 * (1 + gst)
+    # months by IST exit date; Shark refunds the commission (not GST), up to the cap, for a month that is profitable after fees
+    cap_usd = REFUND_CAP_INR / USD_INR
+    months = {}
+    for t in tr:
+        m = months.setdefault(A.ist(t["t_out"]).strftime("%Y-%m"), dict(n=0, pnl=0.0, fee=0.0, comm=0.0, last=t["no"]))
+        m["n"] += 1
+        m["pnl"] += t["pnl"]
+        m["fee"] += t["fee"]
+        m["comm"] += t["comm"]
+        m["last"] = max(m["last"], t["no"])
+    for m in months.values():
+        m["after"] = m["pnl"] - m["fee"]
+        m["refund"] = min(m["comm"], cap_usd) if shark and m["after"] > 0 else 0.0
+    refund = sum(m["refund"] for m in months.values())
+    refund_at = {m["last"]: m["refund"] for m in months.values()}
     pnl = np.array([t["pnl"] for t in tr])
     eq = CAP + np.cumsum(pnl)
     dd = float(np.max(np.maximum.accumulate(np.r_[CAP, eq])[1:] - eq))
     wins, loss = pnl[pnl > 0].sum(), -pnl[pnl < 0].sum()
     fees, fees_s = sum(t["fee"] for t in tr), sum(t["fee_scalp"] for t in tr)
+    net_all = None   # filled below once net is known
     net = float(pnl.sum())
     nwin = int((pnl > 0).sum())
     pf = wins / loss if loss else float("inf")
@@ -91,7 +118,7 @@ def build(cfg):
     # ---- equity chart ----
     W, H, pad = 900, 240, 36
     cum = np.r_[0, np.cumsum(pnl)]
-    net_fee = np.r_[0, np.cumsum([t["pnl"] - t["fee"] for t in tr])]
+    net_fee = np.r_[0, np.cumsum([t["pnl"] - t["fee"] + refund_at.get(t["no"], 0.0) for t in tr])]
     tvc = np.r_[0, np.cumsum([r[4] for r in A.TV])] if base else None
     lo, hi = min(cum.min(), net_fee.min(), 0), max(cum.max(), 0, 1e-9)
     if hi == lo:
@@ -157,13 +184,29 @@ def build(cfg):
         banner = (f'<div class="banner{"" if ok_all else " warn"}"><b>{matched} of {len(A.TV)} TradingView trades reproduced</b> '
                   f'with the same entry candle, exit candle and P&amp;L ({len(tr)} trades here).</div>')
     tvnote = lambda txt: f"<label>{txt}</label>" if base else ""
+    final = net - fees + refund
+    if shark:
+        fee_tile = (f'<div class="tile"><label>Net after Shark fees and refund</label><b class="{cls(final)}">{final:+,.2f} USD</b>'
+                    f'<label>fees {fees:,.2f} USD · refund {refund:,.2f} USD (₹{refund * USD_INR:,.0f}) · before refund {net - fees:+,.2f}</label></div>')
+    else:
+        fee_tile = (f'<div class="tile"><label>Net after Delta fees</label><b class="{cls(final)}">{final:+,.2f} USD</b>'
+                    f'<label>fees {fees:,.2f} USD · {net - fees_s:+,.2f} with Scalper Offer</label></div>')
+    mrows = "".join(
+        f'<tr><td>{k}</td><td>{m["n"]}</td><td class="{cls(m["pnl"])}">{m["pnl"]:+,.2f}</td><td>{m["fee"]:,.2f}</td>'
+        f'<td class="{cls(m["after"])}">{m["after"]:+,.2f}</td>'
+        + (f'<td>{"✓ profitable" if m["after"] > 0 else "no refund"}</td><td class="good">{("+%.2f" % m["refund"]) if m["refund"] else "-"}</td>'
+           f'<td class="{cls(m["after"] + m["refund"])}">{m["after"] + m["refund"]:+,.2f}</td>' if shark else "") + "</tr>"
+        for k, m in sorted(months.items()))
+    mhead = "<th>Refund</th><th>Refund (USD)</th><th>Net after refund</th>" if shark else ""
+    month_html = (f'<h2>Month by month{" and Shark fee refund" if shark else ""}</h2><div class="tw"><table><tr><th>Month</th><th>Trades</th>'
+                  f'<th>P&amp;L before fees</th><th>Fees (USD)</th><th>Net after fees</th>{mhead}</tr>{mrows}</table></div>')
     coin = sym[:-3]
     doc = f"""<style>{STYLE}</style><div class="asv">
-<div class="muted">{coin} · {qty:g} {coin} per trade · 15-minute chart, Delta Exchange India data · {ist(s).strftime("%d %b %Y")} to {ist(e - 86400).strftime("%d %b %Y")} · times in IST · minimum confluence score {minconf} of 8 · starting capital ${CAP:,.0f}</div>
+<div class="muted">{coin} · {qty:g} {coin} per trade · 15-minute chart, Delta Exchange India data · {ist(s).strftime("%d %b %Y")} to {ist(e - 86400).strftime("%d %b %Y")} · times in IST · minimum confluence score {minconf} of 8 · starting capital ${CAP:,.0f}<br>Broker: <b>{B["name"]}</b>, all orders taker {B["taker"]}% + 18% GST{f" · monthly refund of the commission up to ₹{REFUND_CAP_INR:,.0f} when the month is profitable after fees" if shark else ""}</div>
 {banner}
 <div class="tiles">
 <div class="tile"><label>Net P&amp;L, no fees</label><b class="{cls(net)}">{net:+,.2f} USD</b>{tvnote("TradingView: +360.90 USD")}</div>
-<div class="tile"><label>Net after Delta fees</label><b class="{cls(net - fees)}">{net - fees:+,.2f} USD</b><label>fees {fees:,.2f} USD · {net - fees_s:+,.2f} with Scalper Offer</label></div>
+{fee_tile}
 <div class="tile"><label>Trades · winners</label><b>{len(tr)} · {nwin}</b><label>{100 * nwin / len(tr):.1f}% win rate{" (TradingView 33.33%)" if base else ""}</label></div>
 <div class="tile"><label>Profit factor</label><b>{pf:.3f}</b>{tvnote("TradingView: 1.399")}</div>
 <div class="tile"><label>Max drawdown, closed trades</label><b>{dd:,.2f} USD</b>{tvnote("TradingView 357.45 USD, counts open trades too")}</div>
@@ -171,13 +214,15 @@ def build(cfg):
 <h2>Cumulative P&amp;L</h2>
 <div class="legend muted"><span style="color:var(--blue)">━ no fees{" (as TradingView)" if base else ""}</span>{'<span style="color:var(--tv)">○ TradingView</span>' if base else ""}<span class="bad">┅ after Delta fees</span></div>
 {eqsvg}
+{month_html}
 <h2>Trades</h2><div class="tw"><table><tr><th>#</th><th>Side</th><th>Entry</th><th>Exit</th><th>Fill</th><th>Stop</th><th>Exit price</th><th>Exit reason</th><th>Score and conditions met</th><th>P&amp;L</th>{head_tv}</tr>{rows}</table></div>
 <h2>Each trade: entry, stop-loss and exit{f" (last {MAX_CARDS} of {len(tr)})" if len(tr) > MAX_CARDS else ""}</h2>
 <div class="muted">Orange line: entry, red line: stop-loss, dot: exit. Blue lines: Bollinger bands, orange curve: middle band.</div><div class="grid" style="margin-top:8px">{cards}</div>
 <h2>Notes</h2><ul>
-<li>TradingView's tester charges no fees. Delta's taker fee is 0.05% plus 18% GST on each side; entry (stop order), stop and signal exit are all taker orders. Scalper Offer waives the closing fee on trades closed within 30 minutes.</li>
+<li>TradingView's tester charges no fees. Here every order is a taker order: the entry is a stop order, and the exits are the stop or a market close. Fee: {B["taker"]}% plus 18% GST on each side.</li>
+{f"<li>Shark refunds the commission (not the GST), up to ₹{REFUND_CAP_INR:,.0f} a month, when the month's realised profit is positive. Here a month counts as profitable when it is positive after fees (the cautious reading; Shark's page does not say). Months are Indian calendar months by exit date, converted at ₹{USD_INR:g} per USD; months at the edges of the chosen period are partial.</li>" if shark else "<li>Delta's Scalper Offer waives the closing fee on trades closed within 30 minutes (the figure shown beside the fee tile).</li>"}
 <li>Exit reasons: "HA flip" Heikin Ashi colour change, "Reversal candle" opposite engulfing, "Time stop" 4 candles with under 0.5R, "SL" the stop-loss.</li></ul></div>"""
-    return dict(html=doc, n=len(tr), net=float(net), netAfterFees=float(net - fees), matched=int(matched) if base else None,
+    return dict(html=doc, n=len(tr), net=float(net), netAfterFees=float(net - fees + refund), refund=float(refund), broker=broker, matched=int(matched) if base else None,
                 trades=[dict(no=t["no"], side=t["side"], entry=ist(t["t_in"]).strftime("%Y-%m-%d %H:%M"), exit=ist(t["t_out"]).strftime("%Y-%m-%d %H:%M"),
                              fill=float(round(t["fill"], 1)), stop=float(round(t["sl"], 1)), exitPrice=float(round(t["exit"], 1)), why=t["why"],
                              score=int(t["score"]), flags=t["flags"], pnl=float(round(t["pnl"], 2)), fee=float(round(t["fee"], 2))) for t in tr])

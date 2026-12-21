@@ -16,8 +16,9 @@ browser for the tables and a chart of every trade; the trades are also in
 
 - **Minimum confluence score:** the TradingView chart used **2**, the script default and the strategy README say **3**.
   At 3 only 17 of the 21 trades happen (the other four score exactly 2).
-- **Fees:** TradingView's tester charges none. With Delta taker fees (0.05% + 18% GST each side; entry, stop and
-  signal exits are all taker) the same 21 trades are -161 USD, or -99 USD with the Scalper Offer.
+- **Fees:** TradingView's tester charges none. All orders are taker (stop-order entry, stop or market exit). `as_view.py` takes a broker:
+  Shark (default) 0.040% + 18% GST, with the monthly refund of the commission up to Rs 30,000 for a month that is profitable after fees;
+  Delta 0.05% + 18% GST. The same 21 trades: Delta -161 USD, Shark -57 USD before refund, **+153 USD** with the refund.
 
 ## Files
 
