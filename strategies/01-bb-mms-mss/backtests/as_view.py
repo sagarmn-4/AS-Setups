@@ -53,6 +53,12 @@ def _prepared(sym, p):
     return _prep[sym]
 
 
+def M(v, d=2, sgn=False, unit=False, tag="span"):
+    """A money amount the page can switch between USD and INR: the text is USD, data-usd carries the number."""
+    txt = (f"{v:+,.{d}f}" if sgn else f"{v:,.{d}f}") + (" USD" if unit else "")
+    return f'<{tag} class="usd" data-usd="{v:.6f}" data-d="{d}" data-sgn="{1 if sgn else 0}" data-unit="{1 if unit else 0}">{txt}</{tag}>'
+
+
 def build(cfg):
     sym = cfg.get("symbol", "BTCUSD")
     if sym not in MARKETS:
@@ -137,6 +143,7 @@ def build(cfg):
     matched = sum(1 for t in tr if t["t_in"] in tv and abs(tv[t["t_in"]][1] - t["pnl"]) < 1)
     cls = lambda v: "good" if v > 0 else "bad"
     ist = lambda ts: A.ist(ts)
+    pd = 0 if sym == "BTCUSD" else 2          # decimals shown in prices
     # ---- equity chart ----
     W, H, pad = 900, 240, 36
     cum = np.r_[0, np.cumsum(pnl)]
@@ -148,7 +155,7 @@ def build(cfg):
     X = lambda i: pad + i * (W - 2 * pad) / max(1, len(cum) - 1)
     Y = lambda v: H - pad - (v - lo) / (hi - lo) * (H - 2 * pad)
     poly = lambda arr: " ".join(f"{X(i):.1f},{Y(v):.1f}" for i, v in enumerate(arr))
-    grid = "".join(f'<line x1="{pad}" x2="{W - pad}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" stroke="var(--line)"/><text x="{pad - 6}" y="{Y(v) + 4:.1f}" text-anchor="end">{v:+.0f}</text>'
+    grid = "".join(f'<line x1="{pad}" x2="{W - pad}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" stroke="var(--line)"/><text class="usd" data-usd="{v:.6f}" data-d="0" data-sgn="1" data-unit="0" x="{pad - 6}" y="{Y(v) + 4:.1f}" text-anchor="end">{v:+.0f}</text>'
                    for v in np.linspace(lo, hi, 6))
     step = max(1, len(tr) // 8)
     xl = "".join(f'<text x="{X(i):.1f}" y="{H - 10}" text-anchor="middle">{ist(tr[i - 1]["t_in"]).strftime("%d %b %y")}</text>' for i in range(1, len(cum), step))
@@ -162,11 +169,11 @@ def build(cfg):
     for t in tr:
         ref = tv.get(t["t_in"])
         ok = ref and abs(ref[1] - t["pnl"]) < 1
-        tvcells = (f'<td>{"%+.2f" % ref[1] if ref else "-"}</td><td class="{"good" if ok else "bad"}">{"✓" if ok else "✗"}</td>') if base else ""
+        tvcells = (f'<td>{M(ref[1], 2, True) if ref else "-"}</td><td class="{"good" if ok else "bad"}">{"✓" if ok else "✗"}</td>') if base else ""
         rows += (f'<tr><td>{t["no"]}</td><td class="{"good" if t["side"] == "BUY" else "bad"}">{t["side"]}</td>'
                  f'<td data-v="{t["t_in"]}">{ist(t["t_in"]).strftime("%d %b %H:%M")}</td><td data-v="{t["t_out"]}">{ist(t["t_out"]).strftime("%d %b %H:%M")}</td>'
-                 f'<td>{t["fill"]:,.1f}</td><td>{t["sl"]:,.1f}</td><td>{t["exit"]:,.1f}</td><td>{html.escape(t["why"])}</td>'
-                 f'<td data-v="{t["score"]}">{t["score"]}/8 <small>{t["flags"]}</small></td><td class="{cls(t["pnl"])}">{t["pnl"]:+.2f}</td>{tvcells}</tr>')
+                 f'<td>{t["fill"]:,.{pd}f}</td><td>{t["sl"]:,.{pd}f}</td><td>{t["exit"]:,.{pd}f}</td><td>{html.escape(t["why"])}</td>'
+                 f'<td data-v="{t["score"]}">{t["score"]}/8 <small>{t["flags"]}</small></td><td class="{cls(t["pnl"])}">{M(t["pnl"], 2, True)}</td>{tvcells}</tr>')
 
     def mini(t):
         a, b = max(0, t["bar_in"] - 26), min(x["n"] - 1, t["bar_out"] + 8)
@@ -189,16 +196,16 @@ def build(cfg):
         x0, x1 = xx(t["bar_in"]), xx(t["bar_out"])
         for v, col, lab in ((t["plan"], "#e0902b", "Entry"), (t["sl"], "#c22f2f", "SL")):
             out.append(f'<line x1="{x0 - 8:.1f}" x2="{w - pr + 4}" y1="{yy(v):.1f}" y2="{yy(v):.1f}" stroke="{col}" stroke-width="1.6"/>'
-                       f'<text x="{w - pr + 8}" y="{yy(v) + 4:.1f}" fill="{col}" font-size="11">{lab} {v:,.0f}</text>')
+                       f'<text x="{w - pr + 8}" y="{yy(v) + 4:.1f}" fill="{col}" font-size="11">{lab} {v:,.{pd}f}</text>')
         win = t["pnl"] > 0
         out.append(f'<circle cx="{x1:.1f}" cy="{yy(t["exit"]):.1f}" r="5" fill="{"#0a7d28" if win else "#c22f2f"}" stroke="#fff"/>'
-                   f'<text x="{w - pr + 8}" y="{yy(t["exit"]) + (16 if t["side"] == "SELL" else -8):.1f}" fill="{"#0a7d28" if win else "#c22f2f"}" font-size="11">Exit {t["exit"]:,.0f}</text>')
+                   f'<text x="{w - pr + 8}" y="{yy(t["exit"]) + (16 if t["side"] == "SELL" else -8):.1f}" fill="{"#0a7d28" if win else "#c22f2f"}" font-size="11">Exit {t["exit"]:,.{pd}f}</text>')
         out.append(f'<text x="{pl}" y="{h - 6}" font-size="11" fill="#888">{ist(int(x["t"][a])).strftime("%d %b %H:%M")} IST</text></svg>')
         return "".join(out)
 
     shown = tr[-MAX_CARDS:]
     cards = "".join(
-        f'<div class="cardx"><div class="ch"><b>#{t["no"]} {t["side"]}</b> <span class="{cls(t["pnl"])}">{t["pnl"]:+.2f} USD</span>'
+        f'<div class="cardx"><div class="ch"><b>#{t["no"]} {t["side"]}</b> <span class="{cls(t["pnl"])}">{M(t["pnl"], 2, True, True)}</span>'
         f'<small>{ist(t["t_in"]).strftime("%d %b %y %H:%M")} · {html.escape(t["why"])} · {t["score"]}/8</small></div>{mini(t)}</div>' for t in shown)
     banner = ""
     if base:
@@ -208,30 +215,30 @@ def build(cfg):
     tvnote = lambda txt: f"<label>{txt}</label>" if base else ""
     final = net - fees + refund
     if shark:
-        fee_tile = (f'<div class="tile"><label>Net after Shark fees and refund</label><b class="{cls(final)}">{final:+,.2f} USD</b>'
-                    f'<label>fees {fees:,.2f} USD · refund {refund:,.2f} USD (₹{refund * USD_INR:,.0f}) · before refund {net - fees:+,.2f}</label></div>')
+        fee_tile = (f'<div class="tile"><label>Net after Shark fees and refund</label><b class="{cls(final)}">{M(final, 2, True, True)}</b>'
+                    f'<label>fees {M(fees, 2, False, True)} · refund {M(refund, 2, False, True)} · before refund {M(net - fees, 2, True, True)}</label></div>')
     else:
-        fee_tile = (f'<div class="tile"><label>Net after Delta fees</label><b class="{cls(final)}">{final:+,.2f} USD</b>'
-                    f'<label>fees {fees:,.2f} USD · {net - fees_s:+,.2f} with Scalper Offer</label></div>')
+        fee_tile = (f'<div class="tile"><label>Net after Delta fees</label><b class="{cls(final)}">{M(final, 2, True, True)}</b>'
+                    f'<label>fees {M(fees, 2, False, True)} · {M(net - fees_s, 2, True, True)} with Scalper Offer</label></div>')
     mrows = "".join(
-        f'<tr><td>{k}</td><td>{m["n"]}</td><td class="{cls(m["pnl"])}">{m["pnl"]:+,.2f}</td><td>{m["fee"]:,.2f}</td>'
-        f'<td class="{cls(m["after"])}">{m["after"]:+,.2f}</td>'
-        + (f'<td>{"✓ profitable" if m["after"] > 0 else "no refund"}</td><td class="good">{("+%.2f" % m["refund"]) if m["refund"] else "-"}</td>'
-           f'<td class="{cls(m["after"] + m["refund"])}">{m["after"] + m["refund"]:+,.2f}</td>' if shark else "") + "</tr>"
+        f'<tr><td>{k}</td><td>{m["n"]}</td><td class="{cls(m["pnl"])}">{M(m["pnl"], 2, True)}</td><td>{M(m["fee"])}</td>'
+        f'<td class="{cls(m["after"])}">{M(m["after"], 2, True)}</td>'
+        + (f'<td>{"✓ profitable" if m["after"] > 0 else "no refund"}</td><td class="good">{M(m["refund"], 2, True) if m["refund"] else "-"}</td>'
+           f'<td class="{cls(m["after"] + m["refund"])}">{M(m["after"] + m["refund"], 2, True)}</td>' if shark else "") + "</tr>"
         for k, m in sorted(months.items()))
-    mhead = "<th>Refund</th><th>Refund (USD)</th><th>Net after refund</th>" if shark else ""
+    mhead = "<th>Refund</th><th>Refund amount</th><th>Net after refund</th>" if shark else ""
     month_html = (f'<h2>Month by month{" and Shark fee refund" if shark else ""}</h2><div class="tw"><table><tr><th>Month</th><th>Trades</th>'
-                  f'<th>P&amp;L before fees</th><th>Fees (USD)</th><th>Net after fees</th>{mhead}</tr>{mrows}</table></div>')
+                  f'<th>P&amp;L before fees</th><th>Fees</th><th>Net after fees</th>{mhead}</tr>{mrows}</table></div>')
     coin = sym[:-3]
-    doc = f"""<style>{STYLE}</style><div class="asv">
+    doc = f"""<style>{STYLE}</style><div class="asv" data-rate="{USD_INR}">
 <div class="muted">{coin} · {qty:g} {coin} per trade · 15-minute chart, Delta Exchange India data · {ist(s).strftime("%d %b %Y")} to {ist(e - 86400).strftime("%d %b %Y")} · times in IST · minimum confluence score {minconf} of 8 · starting capital ${CAP:,.0f}<br>Exit: <b>{tdesc}</b><br>Broker: <b>{B["name"]}</b>, all orders taker {B["taker"]}% + 18% GST{f" · monthly refund of the commission up to ₹{REFUND_CAP_INR:,.0f} when the month is profitable after fees" if shark else ""}</div>
 {banner}
 <div class="tiles">
-<div class="tile"><label>Net P&amp;L, no fees</label><b class="{cls(net)}">{net:+,.2f} USD</b>{tvnote("TradingView: +360.90 USD")}</div>
+<div class="tile"><label>Net P&amp;L, no fees</label><b class="{cls(net)}">{M(net, 2, True, True)}</b>{tvnote("TradingView: " + M(360.90, 2, True, True))}</div>
 {fee_tile}
 <div class="tile"><label>Trades · winners</label><b>{len(tr)} · {nwin}</b><label>{100 * nwin / len(tr):.1f}% win rate{" (TradingView 33.33%)" if base else ""}</label></div>
 <div class="tile"><label>Profit factor</label><b>{pf:.3f}</b>{tvnote("TradingView: 1.399")}</div>
-<div class="tile"><label>Max drawdown, closed trades</label><b>{dd:,.2f} USD</b>{tvnote("TradingView 357.45 USD, counts open trades too")}</div>
+<div class="tile"><label>Max drawdown, closed trades</label><b>{M(dd, 2, False, True)}</b>{tvnote("TradingView " + M(357.45, 2, False, True) + ", counts open trades too")}</div>
 </div>
 <h2>Cumulative P&amp;L</h2>
 <div class="legend muted"><span style="color:var(--blue)">━ no fees{" (as TradingView)" if base else ""}</span>{'<span style="color:var(--tv)">○ TradingView</span>' if base else ""}<span class="bad">┅ after {B["name"]} fees{" and refund" if shark else ""}</span></div>
@@ -242,7 +249,7 @@ def build(cfg):
 <div class="muted">Orange line: entry, red line: stop-loss, dot: exit. Blue lines: Bollinger bands, orange curve: middle band.</div><div class="grid" style="margin-top:8px">{cards}</div>
 <h2>Notes</h2><ul>
 <li>TradingView's tester charges no fees. Here every order is a taker order: the entry is a stop order, and the exits are the stop or a market close. Fee: {B["taker"]}% plus 18% GST on each side.</li>
-{f"<li>Shark refunds the commission (not the GST), up to ₹{REFUND_CAP_INR:,.0f} a month, when the month's realised profit is positive. Here a month counts as profitable when it is positive after fees (the cautious reading; Shark's page does not say). Months are Indian calendar months by exit date, converted at ₹{USD_INR:g} per USD; months at the edges of the chosen period are partial.</li>" if shark else "<li>Delta's Scalper Offer waives the closing fee on trades closed within 30 minutes (the figure shown beside the fee tile).</li>"}
+{f"<li>Shark refunds the commission (not the GST), up to ₹{REFUND_CAP_INR:,.0f} a month, when the month's realised profit is positive. Here a month counts as profitable when it is positive after fees (the cautious reading; Shark's page does not say). Months are Indian calendar months by exit date, converted at ₹{USD_INR:g} per USD (also the rate used by the USD / INR switch); months at the edges of the chosen period are partial.</li>" if shark else "<li>Delta's Scalper Offer waives the closing fee on trades closed within 30 minutes (the figure shown beside the fee tile).</li>"}
 <li>Exit reasons: "HA flip" Heikin Ashi colour change, "Reversal candle" opposite engulfing, "Time stop" 4 candles with under 0.5R, "SL" the stop-loss.</li></ul></div>"""
     return dict(html=doc, n=len(tr), net=float(net), netAfterFees=float(net - fees + refund), refund=float(refund), broker=broker, matched=int(matched) if base else None,
                 trades=[dict(no=t["no"], side=t["side"], entry=ist(t["t_in"]).strftime("%Y-%m-%d %H:%M"), exit=ist(t["t_out"]).strftime("%Y-%m-%d %H:%M"),
