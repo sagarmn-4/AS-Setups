@@ -26,7 +26,7 @@ P = dict(bbLen=20, bbMult=2.0, tideLb=6, waveLb=6, bkLb=3, failWin=5, minConf=3,
          emaLen=50, stochLen=5, stochSm=3, fibMax=61.8, pivLen=5, adxLen=14, ungli=12, slBufPct=0.12,
          haExit=True, timeStop=True, tsBars=4, tsMinR=0.5, adxExit=True, adxLevel=60, revExit=True,
          maxEntries=10, maxSL=10, qty=0.3, tide=14400, wave=3600, stopFrom=1,
-         takerPct=0.05, gstPct=18.0)
+         takerPct=0.05, gstPct=18.0, mode="AS", rT=(1.0, 2.0, 3.0), rPct=(25.0, 25.0), slToEntry=True)
 
 
 # ---------- indicators (Pine definitions) ----------
@@ -189,6 +189,57 @@ def prepare(d15, p):
                 bkpR=near(bkpR), bktR=near(bktR), revBuy=near(since(bullE | hammer)), revSell=near(since(bearE | star)))
 
 
+def r_legs(pos, p, o, h, l, i):
+    """R-targets exit (the Pine 'R targets' mode): T1/T2/T3 as limit orders with the quantity split, one stop for the rest,
+    stop moved to the entry after T2 (takes effect one candle later). Returns (average exit price, reason) when the trade is done."""
+    d, plan, R = pos["dir"], pos["plan"], pos["R"]
+    if pos["move_from"] is not None and i >= pos["move_from"]:
+        pos["sl"] = plan
+    tg = [plan + d * p["pts"]] if p.get("pts") else [plan + d * R * m for m in p["rT"]]
+    nt = len(tg)
+    pct = p["rPct"]
+    stop = pos["sl"]
+    def hit_stop():
+        return l <= stop if d == 1 else h >= stop
+    def hit_t(k):
+        return h >= tg[k] if d == 1 else l <= tg[k]
+    def stop_px():
+        return min(o, stop) if d == 1 else max(o, stop)
+    # which comes first inside the candle when both are touched: the nearer to the open (TradingView's assumption)
+    target_first = ((abs(o - h) < abs(o - l)) if d == 1 else (abs(o - l) < abs(o - h))) and not p.get("stopFirst")
+    k = len(pos["hit"])
+    legs_taken = []
+    def take(k):
+        frac = pct[k] / 100.0 if k < nt - 1 else pos["rem"]
+        frac = min(frac, pos["rem"])
+        pos["rem"] -= frac
+        pos["got"] += frac * tg[k]
+        pos["hit"].append(k + 1)
+        if k == 1 and p["slToEntry"]:
+            pos["move_from"] = i + 1
+    stopped = False
+    if target_first:
+        while len(pos["hit"]) < nt and hit_t(len(pos["hit"])):
+            take(len(pos["hit"]))
+        if pos["rem"] > 1e-9 and hit_stop():
+            stopped = True
+    else:
+        if hit_stop():
+            stopped = True
+        else:
+            while len(pos["hit"]) < nt and hit_t(len(pos["hit"])):
+                take(len(pos["hit"]))
+    if stopped:
+        pos["got"] += pos["rem"] * stop_px()
+        pos["rem"] = 0.0
+    if pos["rem"] <= 1e-9:
+        label = "/".join("T%d" % k for k in pos["hit"]) or "SL"
+        if stopped:
+            label = (label + " + " if pos["hit"] else "") + ("SL (entry)" if abs(stop - plan) < 1e-9 else "SL")
+        return (pos["got"], label)
+    return None
+
+
 def run(d15, p, start_ts, end_ts, x=None):
     x = x if x is not None else prepare(d15, p)
     t, o, h, l, c, n = x["t"], x["o"], x["h"], x["l"], x["c"], x["n"]
@@ -212,7 +263,9 @@ def run(d15, p, start_ts, end_ts, x=None):
         if pend_close is not None and pos is not None:
             closed_now = (o[i], pend_close)
             pend_close = None
-        if closed_now is None and pos is not None and pos["stop_on"] is not None and i >= pos["stop_on"]:
+        if closed_now is None and pos is not None and p.get("mode") == "R" and pos["stop_on"] is not None and i >= pos["stop_on"]:
+            closed_now = r_legs(pos, p, o[i], h[i], l[i], i)
+        elif closed_now is None and pos is not None and pos["stop_on"] is not None and i >= pos["stop_on"]:
             if pos["dir"] == 1 and l[i] <= pos["sl"]:
                 closed_now = (min(o[i], pos["sl"]), "SL")
             elif pos["dir"] == -1 and h[i] >= pos["sl"]:
@@ -222,7 +275,7 @@ def run(d15, p, start_ts, end_ts, x=None):
             pnl = pos["dir"] * (px - pos["fill"]) * q
             fee = (pos["fill"] + px) * q * p["takerPct"] / 100 * (1 + p["gstPct"] / 100)
             trades.append(dict(n=len(trades) + 1, side="BUY" if pos["dir"] == 1 else "SELL", t_in=int(t[pos["bar"]]),
-                               t_out=int(t[i]), bar_in=pos["bar"], bar_out=i, plan=pos["plan"], fill=pos["fill"], sl=pos["sl"],
+                               t_out=int(t[i]), bar_in=pos["bar"], bar_out=i, plan=pos["plan"], fill=pos["fill"], sl=pos["sl0"],
                                exit=px, why=why, pnl=pnl, fee=fee, R=pos["R"], score=pos["score"], flags=pos["flags"]))
             prev_profit = pnl
             pos = None
@@ -241,7 +294,7 @@ def run(d15, p, start_ts, end_ts, x=None):
                     if prev_profit < 0:
                         sl_count += 1
                     last_trade_end = i
-                pos = dict(dir=a["side"], bar=i, fill=fill, plan=plan, sl=sl, R=abs(plan - sl), trigHo=a["trigHo"],
+                pos = dict(rem=1.0, got=0.0, hit=[], sl0=sl, move_from=None, dir=a["side"], bar=i, fill=fill, plan=plan, sl=sl, R=abs(plan - sl), trigHo=a["trigHo"],
                            stop_on=None, placed=False, maxfav=0.0, pending=None, score=a["score"], flags=a["flags"])
                 trade_dir = a["side"]
                 entries += 1
@@ -264,7 +317,11 @@ def run(d15, p, start_ts, end_ts, x=None):
             if l[cj] <= np.min(l[w][:L]) and l[cj] < np.min(l[w][L + 1:]) and l[cj] <= l[w].min() + 0:
                 waveHighForPL, lastPL, plIdx = lastPH, l[cj], cj
                 pl2, rpl2, pl1, rpl1, plBar = pl1, rpl1, l[cj], x["rsi"][cj], cj
-        if pos is not None:                                  # delayed exit order, AS exits
+        if pos is not None and p.get("mode") == "R":
+            if not pos["placed"] and i > pos["bar"]:
+                pos["placed"] = True
+                pos["stop_on"] = i + p["stopFrom"]
+        elif pos is not None:                                  # delayed exit order, AS exits
             if not pos["placed"] and i > pos["bar"]:
                 pos["placed"] = True
                 pos["stop_on"] = i + p["stopFrom"]

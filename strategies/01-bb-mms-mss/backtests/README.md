@@ -36,4 +36,17 @@ These are a snapshot. The working copy runs inside the `5EMA-TradingView` reposi
 ## Not yet done
 
 - Longer periods (2024 to 2026) and ETH and SOL, with settings chosen on 2024-2025 and checked on 2026.
-- The "R targets" exit mode is not in the Python copy (AS exits only).
+- The R-targets exit mode (1R/2R/3R, 25/25/50, stop to entry after 2R; also 1R/2R, 1R only, fixed points) is in the Python copy
+  (`mode="R"`) but has **not** been compared with TradingView yet; the 21-of-21 check is for the AS exits.
+
+## Results on BTC, 0.3 BTC per trade, Shark fees and refund (net, USD)
+
+| Score | Exit | 2024 | 2025 | Dec 2025 - Dec 2026 |
+|---|---|---|---|---|
+| 4 | AS exits | -411 | -1,478 | +288 |
+| 4 | R targets 1/2/3 | +799 | +1,602 | +1,542 |
+| 5 | AS exits | +154 | -283 | +276 |
+| 5 | R targets 1/2/3 | -168 | +367 | +915 |
+
+Score 4 with R targets is the only combination that made money in all three periods (22 to 28 trades each). ETH and SOL lost money
+at every score. BTC fell about 45% in the last year, so most trades are sells.

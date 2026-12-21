@@ -66,14 +66,36 @@ def build(cfg):
         raise ValueError(f"bad setting: {ex}")
     if qty <= 0 or not 0 <= minconf <= 8 or e <= s:
         raise ValueError("quantity must be above 0, score 0 to 8, end after start")
-    p = dict(A.P, qty=qty, minConf=minconf)
+    exit_mode = str(cfg.get("exit") or "ha").lower()
+    if exit_mode not in ("ha", "r"):
+        raise ValueError("exit must be ha or r")
+    p = dict(A.P, qty=qty, minConf=minconf, mode="R" if exit_mode == "r" else "AS")
+    tgt = str(cfg.get("targets") or "123")
+    tdesc = "AS exits: Heikin Ashi flip, time stop, ADX 60, opposite engulfing"
+    if exit_mode == "r":
+        if tgt == "123":
+            p.update(rT=(1.0, 2.0, 3.0), rPct=(25.0, 25.0)); tdesc = "R targets: 1R / 2R / 3R, 25 / 25 / 50 split, stop to entry after 2R"
+        elif tgt == "12":
+            p.update(rT=(1.0, 2.0), rPct=(50.0,)); tdesc = "R targets: 1R / 2R, 50 / 50 split, stop to entry after 2R"
+        elif tgt == "1":
+            p.update(rT=(1.0,), rPct=()); tdesc = "R targets: 1R only (whole position)"
+        elif tgt == "pts":
+            try:
+                pts = float(cfg.get("points"))
+            except (TypeError, ValueError):
+                raise ValueError("enter the number of points for the fixed target, for example 200")
+            if pts <= 0:
+                raise ValueError("fixed points must be above 0")
+            p.update(pts=pts, rT=(1.0,), rPct=()); tdesc = f"Fixed target: {pts:g} points from the entry (whole position)"
+        else:
+            raise ValueError("unknown target choice")
     d = engine.candles(sym, "15")
     x = _prepared(sym, p)
     trades, _, _ = A.run(d, p, s, e, x)
     tr = [t for t in trades if s <= t["t_in"] < e]
     if not tr:
         return dict(html=f'<style>{STYLE}</style><div class="asv"><p class="muted">No trades in this period.</p></div>', n=0)
-    base = (sym == BASELINE["symbol"] and abs(qty - BASELINE["qty"]) < 1e-9 and minconf == BASELINE["minConf"]
+    base = (exit_mode == "ha" and sym == BASELINE["symbol"] and abs(qty - BASELINE["qty"]) < 1e-9 and minconf == BASELINE["minConf"]
             and str(cfg.get("start") or "") == BASELINE["start"] and str(cfg.get("end") or "") == BASELINE["end"])
     tv = {A.tv_ts(a): (no, pnl) for no, _, a, _, pnl, _ in A.TV} if base else {}
     broker = str(cfg.get("broker") or "shark").lower()
@@ -202,7 +224,7 @@ def build(cfg):
                   f'<th>P&amp;L before fees</th><th>Fees (USD)</th><th>Net after fees</th>{mhead}</tr>{mrows}</table></div>')
     coin = sym[:-3]
     doc = f"""<style>{STYLE}</style><div class="asv">
-<div class="muted">{coin} · {qty:g} {coin} per trade · 15-minute chart, Delta Exchange India data · {ist(s).strftime("%d %b %Y")} to {ist(e - 86400).strftime("%d %b %Y")} · times in IST · minimum confluence score {minconf} of 8 · starting capital ${CAP:,.0f}<br>Broker: <b>{B["name"]}</b>, all orders taker {B["taker"]}% + 18% GST{f" · monthly refund of the commission up to ₹{REFUND_CAP_INR:,.0f} when the month is profitable after fees" if shark else ""}</div>
+<div class="muted">{coin} · {qty:g} {coin} per trade · 15-minute chart, Delta Exchange India data · {ist(s).strftime("%d %b %Y")} to {ist(e - 86400).strftime("%d %b %Y")} · times in IST · minimum confluence score {minconf} of 8 · starting capital ${CAP:,.0f}<br>Exit: <b>{tdesc}</b><br>Broker: <b>{B["name"]}</b>, all orders taker {B["taker"]}% + 18% GST{f" · monthly refund of the commission up to ₹{REFUND_CAP_INR:,.0f} when the month is profitable after fees" if shark else ""}</div>
 {banner}
 <div class="tiles">
 <div class="tile"><label>Net P&amp;L, no fees</label><b class="{cls(net)}">{net:+,.2f} USD</b>{tvnote("TradingView: +360.90 USD")}</div>
