@@ -2,7 +2,7 @@
 
 Not from an Avadhut Sathe sheet. Rules come from the video [Spot The Ultimate Move, Stock Learners](https://www.youtube.com/watch?v=XHOxOGlaAKw). BTC, 15 minute chart.
 
-**Status:** outline and sample trades only. Not backtested, no Pine script yet.
+**Status:** backtested, loses money after fees over the last 12 months on BTC and Ethereum. No Pine script, not connected to any trading bot.
 
 Trade a trend reversal only after the market has fooled people once: first turn, trap, second turn, then enter on the pullback.
 
@@ -31,7 +31,7 @@ The video leaves several rules to the eye. The exact rules below are proposals s
 |---|---|---|
 | Liquidity level | Open a bigger timeframe, mark where price reversed | 1 hour swing with 3 lower or higher candles on each side |
 | Swing high or low | Shown by hand | 15 minute swing with 2 candles on each side |
-| Trap | Price breaks the first low or high | Same; the allowed near miss is an open choice below |
+| Trap | Price breaks the first low or high | Same, or a near miss of up to 0.25% |
 | Entry candle | "A good green candle" after the pullback, on 5 or 15 minutes | Close beyond the previous candle's high (buy) or low (sell) |
 | Stop | Never stated; the drawn box sits just beyond the pullback | Pullback low (buy) or high (sell) |
 | Targets | Every level where price turned before | T1 and T2: next two 15 minute swings at least 1.5R away. T3: next 1 hour swing beyond T2 |
@@ -51,19 +51,25 @@ R is the distance from entry to stop.
 
 In the sell, price turned back up after missing T3, so the last third closed at the entry price.
 
-## Risks to check in the test
+## Backtest
 
-- **Fees.** The stops are small, about 350 points. At the 0.05% taker fee plus GST, a round trip costs about 125 points, a third of the risk.
-- **Futures prices differ from spot.** On Binance futures the trap did not break the first level in either example. The buy missed by 228 points and the sell by 1 point. A strict rule would have skipped both trades there.
-- **Few trades.** Five conditions must line up in order, so signals may be rare.
-- **Hand-picked examples.** The video shows winners chosen after the move, and its large reward claims are not evidence.
+`python backtests/trap.py` (needs numpy; downloads Binance futures candles on the first run). Net percent of the position size, added up over the trades, after fees (0.05% taker, 0.02% maker, plus 18% GST). Slippage and funding are not counted.
 
-## Open choices before testing
+| Coin and stop | 27 Nov to 26 Dec 2026 | Last 12 months | Since Feb 2023 |
+|---|---|---|---|
+| BTC, pullback stop | +2.78% (5 trades) | -21.91% (145) | -69.21% (566) |
+| BTC, trap stop | -0.50% (5) | -6.56% (78) | -32.93% (328) |
+| ETH, pullback stop | -4.90% (9) | -27.05% (99) | -53.67% (409) |
+| ETH, trap stop | -8.21% (6) | -19.13% (58) | -80.37% (261) |
 
-- Trap: accept a near miss of up to 0.25% on futures, or require a true break? Proposed: accept the near miss.
-- Stop: under the pullback as in the video, or wider under the trap low? Proposed: under the pullback, and test the wider one beside it.
+The trap stop sits at the trap low (buy) or high (sell) instead of the pullback. The code finds both example trades at the same times. Details fixed for the test:
+
+- The first low (high) must be the lowest (highest) of the past 24 hours.
+- The trap counts from 0.25% before the first low or high to 1% past it. On futures neither example breaks the first level exactly.
+- Targets are only levels price has not crossed since, so the sell example gets lower targets than in the picture.
 
 ## Files
 
 - `visuals/sample-trades.png` and `sample-trades.html`: the picture above, as an image and as a page.
 - `visuals/draw_trades.py`: draws the page (needs numpy; downloads the candles on the first run).
+- `backtests/trap.py`: the backtest. Add `trades` to list the last month's trades.
