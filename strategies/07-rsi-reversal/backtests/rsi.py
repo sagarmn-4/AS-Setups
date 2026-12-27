@@ -3,8 +3,9 @@
     python rsi.py            download missing months, then print the results
     python rsi.py trades     also print the last 20 trades
 
-SELL when RSI 14 closes at or above 70 from below. BUY when RSI closed at or
-below 25 and the next RSI is higher. Entry at the next candle's open, fixed
+The candle where RSI 14 closes at or above 70 from below is the sell alert
+candle. SELL when RSI later closes below that candle's RSI. BUY is the mirror:
+alert at or below 25, buy when RSI closes above the alert candle's RSI. Entry at the next candle's open, fixed
 400 point target and stop, one trade at a time. If a candle touches both
 levels, the stop counts first. Fees: 0.05% taker, 0.02% maker (target), plus
 18% GST. Slippage and funding are not counted. Needs numpy.
@@ -66,18 +67,34 @@ def rsi(close):
     return 100 * up / np.maximum(up + down, 1e-12)
 
 
+def signals(r):
+    """Rows of entry candle index, side, alert candle index."""
+    out, sell, buy = [], None, None
+    for i in range(1, len(r)):
+        if sell is None:
+            if r[i - 1] < SELL <= r[i]:
+                sell = i
+        elif r[i] < r[sell]:
+            out.append((i, -1, sell))
+            sell = None
+        if buy is None:
+            if r[i - 1] > BUY >= r[i]:
+                buy = i
+        elif r[i] > r[buy]:
+            out.append((i, 1, buy))
+            buy = None
+    return out
+
+
 def backtest(a):
     """Rows of entry index, exit index, side, entry price, gross points, fee points."""
     t, o, h, l, c = a.T
-    r = rsi(c)
-    prev = np.r_[r[0], r[:-1]]
-    sell, buy = (prev < SELL) & (r >= SELL), (prev <= BUY) & (r > prev)
     trades, free = [], 0
-    for i in np.flatnonzero(sell | buy):
+    for i, side, _ in signals(rsi(c)):
         j = i + 1
         if i < WARMUP or j >= len(a) or j < free:
             continue
-        side, entry = (1 if buy[i] else -1), o[j]
+        entry = o[j]
         stop, target = entry - side * STOP, entry + side * TARGET
         for k in range(j, len(a)):
             if (l[k] <= stop) if side > 0 else (h[k] >= stop):

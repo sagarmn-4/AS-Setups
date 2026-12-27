@@ -1,13 +1,17 @@
 //@version=6
-// Last updated: 2026-12-27 18:42 IST
+// Last updated: 2026-12-27 19:49 IST
 //====================================================================
 // SN RSI - RSI reversal on BTC, 15-minute chart. Separate from SN 5 EMA and
 // not connected to the trading bots.
 //
 // RULES
-// - SELL: RSI closes at or above the sell level (70) after closing below it.
-// - BUY: RSI closed at or below the buy level (25) and the next candle's RSI
-//   closes higher (the uptick).
+// - SELL alert candle: RSI closes at or above the sell level (70) after closing
+//   below it. No trade yet; its RSI value is the level to watch.
+// - SELL entry candle: the first later candle whose RSI closes below that value,
+//   however high RSI went in between.
+// - BUY is the mirror: the alert candle closes at or below the buy level (25),
+//   the entry candle is the first whose RSI closes above the alert candle's RSI.
+// - After an entry candle, a new alert candle is needed for the next signal.
 // - Signals use closed candles only; the order fills at the next candle's open.
 // - Exit: fixed target and fixed stop, 400 points each, from the real fill price.
 // - One trade at a time; signals during a trade are ignored.
@@ -16,6 +20,7 @@
 // - Entry tag S12 / L13: side and trade number, as in the strategy tester.
 // - Entry, SL and target lines run from entry to exit, with a tag at the end
 //   that shows which level was hit. A dot marks the exit; hover for details.
+// - RSI pane: an orange line runs at the alert candle's RSI until it is broken.
 // - Untick "Trades on chart" in the Style tab to hide TradingView's own arrows.
 //
 // ALERTS (one TradingView alert covers all of them)
@@ -52,8 +57,8 @@ groupAlerts = "4. RSI Level Alerts"
 groupDisplay = "5. Chart Display"
 
 rsiLength = input.int(14, "RSI length", minval = 2, group = groupEntry)
-sellLevel = input.float(70, "Sell when RSI crosses above", minval = 50, maxval = 99, step = 1, group = groupEntry)
-buyLevel = input.float(25, "Buy on uptick after RSI touches", minval = 1, maxval = 50, step = 1, group = groupEntry)
+sellLevel = input.float(70, "Sell alert when RSI crosses above", minval = 50, maxval = 99, step = 1, group = groupEntry)
+buyLevel = input.float(25, "Buy alert when RSI falls to", minval = 1, maxval = 50, step = 1, group = groupEntry)
 sideInput = input.string("Both", "Trade side", options = ["Both", "SELL only", "BUY only"], group = groupEntry)
 
 targetPoints = input.float(400, "Target (points)", minval = 1, step = 50, group = groupExit)
@@ -78,8 +83,28 @@ rsiValue = ta.rsi(close, rsiLength)
 rsiPrevious = rsiValue[1]
 is15m = timeframe.isminutes and timeframe.multiplier == 15
 
-sellSignal = rsiPrevious < sellLevel and rsiValue >= sellLevel
-buySignal = rsiPrevious <= buyLevel and rsiValue > rsiPrevious
+// RSI of the alert candle being watched; na when there is none.
+var float sellAlertRsi = na
+var float buyAlertRsi = na
+
+sellSignal = not na(sellAlertRsi) and rsiValue < sellAlertRsi
+buySignal = not na(buyAlertRsi) and rsiValue > buyAlertRsi
+sellAlertCandle = na(sellAlertRsi) and rsiPrevious < sellLevel and rsiValue >= sellLevel
+buyAlertCandle = na(buyAlertRsi) and rsiPrevious > buyLevel and rsiValue <= buyLevel
+
+if sellAlertCandle
+    sellAlertRsi := rsiValue
+if buyAlertCandle
+    buyAlertRsi := rsiValue
+
+// Read before the reset, so the drawn line reaches the entry candle.
+sellAlertLine = sellAlertRsi
+buyAlertLine = buyAlertRsi
+
+if sellSignal
+    sellAlertRsi := na
+if buySignal
+    buyAlertRsi := na
 
 isFlat = math.abs(strategy.position_size) < 1e-9
 takeSell = sellSignal and isFlat and is15m and sideInput != "BUY only"
@@ -118,6 +143,8 @@ if useLevelAlerts and reachedLow
 plot(rsiValue, "RSI", color = color.blue, linewidth = 2)
 plot(sellLevel, "Sell level", color = color.new(color.red, 30))
 plot(buyLevel, "Buy level", color = color.new(color.green, 30))
+plot(sellAlertLine, "Sell alert candle RSI", color = color.orange, linewidth = 2, style = plot.style_linebr)
+plot(buyAlertLine, "Buy alert candle RSI", color = color.orange, linewidth = 2, style = plot.style_linebr)
 plotshape(takeSell ? rsiValue : na, "Sell signal", style = shape.triangledown, location = location.absolute, color = color.red, size = size.tiny)
 plotshape(takeBuy ? rsiValue : na, "Buy signal", style = shape.triangleup, location = location.absolute, color = color.green, size = size.tiny)
 
