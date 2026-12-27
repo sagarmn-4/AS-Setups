@@ -16,6 +16,10 @@ Real candles from November 2026 (times in IST). Both examples are winners, chose
 - **Exit:** fixed 400 point target and fixed 400 point stop, measured from the fill price.
 - One trade at a time. Signals during a trade are ignored.
 
+## Chart
+
+Same look as the SN 5 EMA strategy (compact tags): an S12 / L13 tag at each entry, Entry, SL and Target lines that end where the trade closes with the level that was hit, and a green or red dot at the exit. The last 100 trades keep their lines, the most TradingView's label limit allows. After adding or updating the script, untick "Trades on chart" in the Style tab.
+
 ## Alerts
 
 `pine/SN RSI.pine` sends entry, target and stop messages, plus a message when RSI closes at 70 or 25 even if no trade is taken. Create one TradingView alert on the strategy with the condition "Order fills and alert() function calls" and this message:

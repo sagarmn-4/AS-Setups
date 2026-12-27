@@ -1,5 +1,5 @@
 //@version=6
-// Last updated: 2026-12-27 18:09 IST
+// Last updated: 2026-12-27 18:42 IST
 //====================================================================
 // SN RSI - RSI reversal on BTC, 15-minute chart. Separate from SN 5 EMA and
 // not connected to the trading bots.
@@ -11,6 +11,12 @@
 // - Signals use closed candles only; the order fills at the next candle's open.
 // - Exit: fixed target and fixed stop, 400 points each, from the real fill price.
 // - One trade at a time; signals during a trade are ignored.
+//
+// CHART (same look as SN 5 EMA, "A: Compact tags")
+// - Entry tag S12 / L13: side and trade number, as in the strategy tester.
+// - Entry, SL and target lines run from entry to exit, with a tag at the end
+//   that shows which level was hit. A dot marks the exit; hover for details.
+// - Untick "Trades on chart" in the Style tab to hide TradingView's own arrows.
 //
 // ALERTS (one TradingView alert covers all of them)
 // - Condition: this strategy, "Order fills and alert() function calls".
@@ -32,7 +38,9 @@ strategy(
      commission_value = 0.059,
      // 50x leverage.
      margin_long = 2,
-     margin_short = 2
+     margin_short = 2,
+     max_lines_count = 500,
+     max_labels_count = 500
 )
 //====================================================================
 // INPUTS
@@ -41,6 +49,7 @@ groupEntry = "1. Entry"
 groupExit = "2. Exit"
 groupSize = "3. Position Size"
 groupAlerts = "4. RSI Level Alerts"
+groupDisplay = "5. Chart Display"
 
 rsiLength = input.int(14, "RSI length", minval = 2, group = groupEntry)
 sellLevel = input.float(70, "Sell when RSI crosses above", minval = 50, maxval = 99, step = 1, group = groupEntry)
@@ -55,6 +64,13 @@ tradeQty = input.float(0.1, "Quantity (BTC)", minval = 0.001, step = 0.01, group
 useLevelAlerts = input.bool(true, "Send RSI level alerts", tooltip = "One message when a candle closes with RSI newly at or beyond a level, whether or not a trade is taken.", group = groupAlerts)
 alertHigh = input.float(70, "Alert when RSI rises to", minval = 1, maxval = 99, step = 1, group = groupAlerts)
 alertLow = input.float(25, "Alert when RSI falls to", minval = 1, maxval = 99, step = 1, group = groupAlerts)
+
+// 100 trades is the most that fits TradingView's limit of 500 labels.
+levelKeepTrades = input.int(100, "Show levels for last N trades", minval = 1, maxval = 100, group = groupDisplay)
+entryLineColor = input.color(color.orange, "Line colours: Entry", inline = "linecolors", group = groupDisplay)
+slLineColor = input.color(color.red, "SL", inline = "linecolors", group = groupDisplay)
+targetLineColor = input.color(color.teal, "Target", inline = "linecolors", group = groupDisplay)
+usdInrRate = input.float(85, "USD to INR rate (display)", minval = 0.01, group = groupDisplay)
 //====================================================================
 // SIGNALS
 //====================================================================
@@ -105,15 +121,100 @@ plot(buyLevel, "Buy level", color = color.new(color.green, 30))
 plotshape(takeSell ? rsiValue : na, "Sell signal", style = shape.triangledown, location = location.absolute, color = color.red, size = size.tiny)
 plotshape(takeBuy ? rsiValue : na, "Buy signal", style = shape.triangleup, location = location.absolute, color = color.green, size = size.tiny)
 
-direction = strategy.position_size > 0 ? 1 : -1
-entryPrice = isFlat ? na : strategy.position_avg_price
-plot(entryPrice, "Entry", color = color.gray, style = plot.style_linebr, force_overlay = true)
-plot(entryPrice + direction * targetPoints, "Target", color = color.green, style = plot.style_linebr, force_overlay = true)
-plot(entryPrice - direction * stopPoints, "Stop-loss", color = color.red, style = plot.style_linebr, force_overlay = true)
+//====================================================================
+// TRADE DRAWINGS (display only)
+//====================================================================
+type TradeDrawing
+    string name
+    int side
+    int entryBar
+    float entry
+    float stop
+    float target
+    line entryLine
+    line stopLine
+    line targetLine
+    label entryTag
+    label stopTag
+    label targetTag
+
+f_levelLine(int _bar, float _price, color _color) =>
+    line.new(_bar, _price, _bar + 1, _price, extend = extend.right, color = _color, width = 2, force_overlay = true)
+
+f_levelTag(int _bar, float _price, string _text, color _color) =>
+    label.new(_bar, _price, _text, style = label.style_label_lower_left, color = color.new(color.white, 100), textcolor = _color, size = size.normal, force_overlay = true)
+
+f_price(float _price) => str.tostring(_price, format.mintick)
+
+f_drawEntry(int _number, int _side, float _entry, int _bar) =>
+    _name = (_side == 1 ? "L" : "S") + str.tostring(_number)
+    _stop = _entry - _side * stopPoints
+    _target = _entry + _side * targetPoints
+    _tip = (_side == 1 ? "LONG" : "SHORT") + " ENTRY #" + str.tostring(_number) + "\nPrice: " + f_price(_entry) + "\nSL: " + f_price(_stop) + "\nTarget: " + f_price(_target)
+    _color = _side == 1 ? color.green : color.red
+    label.new(_bar, _side == 1 ? low : high, _name, style = _side == 1 ? label.style_label_up : label.style_label_down, color = _color, textcolor = color.white, size = size.normal, tooltip = _tip, force_overlay = true)
+    TradeDrawing.new(_name, _side, _bar, _entry, _stop, _target, f_levelLine(_bar, _entry, entryLineColor), f_levelLine(_bar, _stop, slLineColor), f_levelLine(_bar, _target, targetLineColor), f_levelTag(_bar, _entry, _name + " Entry " + f_price(_entry), entryLineColor), f_levelTag(_bar, _stop, _name + " SL " + f_price(_stop), slLineColor), f_levelTag(_bar, _target, _name + " Target " + f_price(_target), targetLineColor))
+
+f_endLevel(line _line, label _tag, int _bar) =>
+    line.set_extend(_line, extend.none)
+    line.set_x2(_line, _bar)
+    label.set_x(_tag, _bar)
+    label.set_style(_tag, label.style_label_left)
+
+f_drawExit(TradeDrawing _t, float _exit, int _bar, float _profit, int _minutes) =>
+    _points = _t.side * (_exit - _t.entry)
+    _won = _points > 0
+    _pointsText = (_won ? "+" : "") + f_price(_points)
+    // Very short trades still get a line long enough to see.
+    _end = math.max(_bar, _t.entryBar + 4)
+    f_endLevel(_t.entryLine, _t.entryTag, _end)
+    f_endLevel(_t.stopLine, _t.stopTag, _end)
+    f_endLevel(_t.targetLine, _t.targetTag, _end)
+    if _won
+        label.set_text(_t.targetTag, _t.name + " Target " + f_price(_t.target) + "  hit ✔ " + _pointsText)
+    else
+        label.set_text(_t.stopTag, _t.name + " SL " + f_price(_t.stop) + "  hit ✖ " + _pointsText)
+    _tip = _t.name + (_won ? " EXIT - Target" : " EXIT - SL") + "\nEntry: " + f_price(_t.entry) + "\nExit: " + f_price(_exit) + "\nPoints: " + _pointsText + "\nNet of fees: " + str.tostring(_profit, "#.##") + " " + syminfo.currency + " / " + str.tostring(_profit * usdInrRate, "#.##") + " INR\nDuration: " + str.tostring(math.floor(_minutes / 60)) + "H " + str.tostring(_minutes % 60) + "min"
+    label.new(_bar, _exit, "", style = label.style_circle, color = _won ? color.green : color.red, size = size.tiny, tooltip = _tip, force_overlay = true)
+
+f_deleteLevels(TradeDrawing _t) =>
+    line.delete(_t.entryLine)
+    line.delete(_t.stopLine)
+    line.delete(_t.targetLine)
+    label.delete(_t.entryTag)
+    label.delete(_t.stopTag)
+    label.delete(_t.targetTag)
+
+var TradeDrawing activeTrade = na
+var array<TradeDrawing> drawnTrades = array.new<TradeDrawing>()
+var int closedSeen = 0
+
+if strategy.closedtrades > closedSeen
+    for i = closedSeen to strategy.closedtrades - 1
+        // A trade that opened and closed inside one candle was never seen open.
+        if na(activeTrade)
+            activeTrade := f_drawEntry(i + 1, strategy.closedtrades.size(i) > 0 ? 1 : -1, strategy.closedtrades.entry_price(i), strategy.closedtrades.entry_bar_index(i))
+            array.push(drawnTrades, activeTrade)
+        f_drawExit(activeTrade, strategy.closedtrades.exit_price(i), strategy.closedtrades.exit_bar_index(i), strategy.closedtrades.profit(i), int((strategy.closedtrades.exit_time(i) - strategy.closedtrades.entry_time(i)) / 60000))
+        activeTrade := na
+    closedSeen := strategy.closedtrades
+
+if not isFlat and na(activeTrade)
+    activeTrade := f_drawEntry(strategy.closedtrades + 1, strategy.position_size > 0 ? 1 : -1, strategy.position_avg_price, strategy.opentrades.entry_bar_index(strategy.opentrades - 1))
+    array.push(drawnTrades, activeTrade)
+
+while array.size(drawnTrades) > levelKeepTrades
+    f_deleteLevels(array.shift(drawnTrades))
+
+// Tags of the open trade ride above their lines, 20 candles right of the latest.
+if not na(activeTrade)
+    label.set_x(activeTrade.entryTag, bar_index + 20)
+    label.set_x(activeTrade.stopTag, bar_index + 20)
+    label.set_x(activeTrade.targetTag, bar_index + 20)
 
 // Visible only when the chart is wrong for these rules.
 var table warning = table.new(position.top_right, 1, 1, force_overlay = true)
-if barstate.islast
+if barstate.islastconfirmedhistory or barstate.isrealtime
     string note = ""
     if not is15m
         note := "SN RSI trades only on a 15-minute chart"
