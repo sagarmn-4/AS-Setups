@@ -1,0 +1,123 @@
+//@version=6
+// Last updated: 2026-12-27 18:09 IST
+//====================================================================
+// SN RSI - RSI reversal on BTC, 15-minute chart. Separate from SN 5 EMA and
+// not connected to the trading bots.
+//
+// RULES
+// - SELL: RSI closes at or above the sell level (70) after closing below it.
+// - BUY: RSI closed at or below the buy level (25) and the next candle's RSI
+//   closes higher (the uptick).
+// - Signals use closed candles only; the order fills at the next candle's open.
+// - Exit: fixed target and fixed stop, 400 points each, from the real fill price.
+// - One trade at a time; signals during a trade are ignored.
+//
+// ALERTS (one TradingView alert covers all of them)
+// - Condition: this strategy, "Order fills and alert() function calls".
+// - Message box: {{strategy.order.alert_message}}
+// - Entries and exits arrive as order fills; RSI level messages use alert().
+//====================================================================
+strategy(
+     "SN RSI",
+     overlay = false,
+     pyramiding = 0,
+     process_orders_on_close = false,
+     calc_on_order_fills = false,
+     calc_on_every_tick = false,
+     initial_capital = 10000,
+     default_qty_type = strategy.fixed,
+     default_qty_value = 0.1,
+     // 0.05% taker + 18% GST, charged on both sides.
+     commission_type = strategy.commission.percent,
+     commission_value = 0.059,
+     // 50x leverage.
+     margin_long = 2,
+     margin_short = 2
+)
+//====================================================================
+// INPUTS
+//====================================================================
+groupEntry = "1. Entry"
+groupExit = "2. Exit"
+groupSize = "3. Position Size"
+groupAlerts = "4. RSI Level Alerts"
+
+rsiLength = input.int(14, "RSI length", minval = 2, group = groupEntry)
+sellLevel = input.float(70, "Sell when RSI crosses above", minval = 50, maxval = 99, step = 1, group = groupEntry)
+buyLevel = input.float(25, "Buy on uptick after RSI touches", minval = 1, maxval = 50, step = 1, group = groupEntry)
+sideInput = input.string("Both", "Trade side", options = ["Both", "SELL only", "BUY only"], group = groupEntry)
+
+targetPoints = input.float(400, "Target (points)", minval = 1, step = 50, group = groupExit)
+stopPoints = input.float(400, "Stop-loss (points)", minval = 1, step = 50, group = groupExit)
+
+tradeQty = input.float(0.1, "Quantity (BTC)", minval = 0.001, step = 0.01, group = groupSize)
+
+useLevelAlerts = input.bool(true, "Send RSI level alerts", tooltip = "One message when a candle closes with RSI newly at or beyond a level, whether or not a trade is taken.", group = groupAlerts)
+alertHigh = input.float(70, "Alert when RSI rises to", minval = 1, maxval = 99, step = 1, group = groupAlerts)
+alertLow = input.float(25, "Alert when RSI falls to", minval = 1, maxval = 99, step = 1, group = groupAlerts)
+//====================================================================
+// SIGNALS
+//====================================================================
+rsiValue = ta.rsi(close, rsiLength)
+rsiPrevious = rsiValue[1]
+is15m = timeframe.isminutes and timeframe.multiplier == 15
+
+sellSignal = rsiPrevious < sellLevel and rsiValue >= sellLevel
+buySignal = rsiPrevious <= buyLevel and rsiValue > rsiPrevious
+
+isFlat = math.abs(strategy.position_size) < 1e-9
+takeSell = sellSignal and isFlat and is15m and sideInput != "BUY only"
+takeBuy = buySignal and isFlat and is15m and sideInput != "SELL only"
+//====================================================================
+// ORDERS
+//====================================================================
+targetTicks = math.round(targetPoints / syminfo.mintick)
+stopTicks = math.round(stopPoints / syminfo.mintick)
+rsiText = str.tostring(rsiValue, "0.0")
+planText = " | near " + str.tostring(close, format.mintick) + " | target " + str.tostring(targetPoints) + " pts | stop " + str.tostring(stopPoints) + " pts | RSI " + rsiText
+
+if takeSell
+    strategy.entry("SELL", strategy.short, qty = tradeQty, alert_message = "RSI SELL " + syminfo.ticker + planText)
+if takeBuy
+    strategy.entry("BUY", strategy.long, qty = tradeQty, alert_message = "RSI BUY " + syminfo.ticker + planText)
+
+// Distances in ticks are measured from the actual fill, and the exits are
+// live from the entry candle onwards.
+strategy.exit("SELL exit", from_entry = "SELL", profit = targetTicks, loss = stopTicks, comment_profit = "Target", comment_loss = "Stop", alert_profit = "RSI SELL " + syminfo.ticker + " | TARGET hit, +" + str.tostring(targetPoints) + " pts", alert_loss = "RSI SELL " + syminfo.ticker + " | STOP hit, -" + str.tostring(stopPoints) + " pts")
+strategy.exit("BUY exit", from_entry = "BUY", profit = targetTicks, loss = stopTicks, comment_profit = "Target", comment_loss = "Stop", alert_profit = "RSI BUY " + syminfo.ticker + " | TARGET hit, +" + str.tostring(targetPoints) + " pts", alert_loss = "RSI BUY " + syminfo.ticker + " | STOP hit, -" + str.tostring(stopPoints) + " pts")
+//====================================================================
+// RSI LEVEL ALERTS
+//====================================================================
+reachedHigh = rsiPrevious < alertHigh and rsiValue >= alertHigh
+reachedLow = rsiPrevious > alertLow and rsiValue <= alertLow
+levelText = " | " + syminfo.ticker + " " + timeframe.period + "m | RSI " + rsiText + " | price " + str.tostring(close, format.mintick)
+
+if useLevelAlerts and reachedHigh
+    alert("RSI rose to " + str.tostring(alertHigh) + levelText, alert.freq_once_per_bar_close)
+if useLevelAlerts and reachedLow
+    alert("RSI fell to " + str.tostring(alertLow) + levelText, alert.freq_once_per_bar_close)
+//====================================================================
+// DISPLAY: RSI in its own pane, trade levels on the price chart
+//====================================================================
+plot(rsiValue, "RSI", color = color.blue, linewidth = 2)
+plot(sellLevel, "Sell level", color = color.new(color.red, 30))
+plot(buyLevel, "Buy level", color = color.new(color.green, 30))
+plotshape(takeSell ? rsiValue : na, "Sell signal", style = shape.triangledown, location = location.absolute, color = color.red, size = size.tiny)
+plotshape(takeBuy ? rsiValue : na, "Buy signal", style = shape.triangleup, location = location.absolute, color = color.green, size = size.tiny)
+
+direction = strategy.position_size > 0 ? 1 : -1
+entryPrice = isFlat ? na : strategy.position_avg_price
+plot(entryPrice, "Entry", color = color.gray, style = plot.style_linebr, force_overlay = true)
+plot(entryPrice + direction * targetPoints, "Target", color = color.green, style = plot.style_linebr, force_overlay = true)
+plot(entryPrice - direction * stopPoints, "Stop-loss", color = color.red, style = plot.style_linebr, force_overlay = true)
+
+// Visible only when the chart is wrong for these rules.
+var table warning = table.new(position.top_right, 1, 1, force_overlay = true)
+if barstate.islast
+    string note = ""
+    if not is15m
+        note := "SN RSI trades only on a 15-minute chart"
+    else if not str.contains(syminfo.ticker, "BTC")
+        note := "SN RSI: point distances are set for BTC"
+    if note != ""
+        table.cell(warning, 0, 0, note, text_color = color.white, bgcolor = color.red)
